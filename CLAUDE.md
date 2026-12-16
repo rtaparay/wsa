@@ -116,4 +116,5 @@ User-facing strings are `IDS_*` IDs (`resources/resource.h`; legacy copy in `leg
 - Line endings: `android/**`, `*.sh` and `*.patch` must stay LF (Soong, bash and `git apply` read them). `*.ps1`, `*.vcxproj`, `*.filters` and `*.slnx` are CRLF.
 - Source files start with the header `// WSA-Next © 2026 Marek Wesołowski - wesmar`. Android files often add an SPDX line.
 - Every user-visible change gets a `CHANGELOG.md` entry in the matching section (Windows app or Android image), naming the issue or discussion number. Commit messages look like `WSA-Next 0.4.3 and Android 15.0.20261212.3: <summary> (#issue)`.
+- `README.es.md` is the Spanish README, shorter: what a user needs, with links to `README.md` for the rest. A change to the status, installing, commands or building goes into both.
 - `README.md` (about 2,000 lines) is the design document: each feature's section explains why it works the way it does. Read the relevant section before changing a subsystem. `legacy/src/usb/README.md`, `legacy/src/bluetooth/README.md` and `android/tools/kernel/README.md` go deeper.

@@ -1,5 +1,7 @@
 # WSA-Rust
 
+**English** · [Español](README.es.md)
+
 <div align="center">
 
 [![WSA-Next: Android 15 on Windows 11 (Full Install, Google Play, ARM64 & Uninstall Demo)](https://img.youtube.com/vi/DkJuwOoKdv4/maxresdefault.jpg)](https://www.youtube.com/watch?v=DkJuwOoKdv4)
@@ -161,7 +163,7 @@ After a start it always asks for the PIN first, like a phone after a restart: fr
 WSA-Rust asks for it in a Windows window, as Android shows no window of its own until then.
 Keep the PIN safe: Android can't be unlocked without it.
 
-**3. Bluetooth for Android** (optional): menu **Bluetooth › Start**. Android then sees your PC's
+**3. Bluetooth for Android** (optional): menu **Bluetooth › Turn on for Android**. Android then sees your PC's
 Bluetooth adapter: scan for a BLE device (a smart band, a sensor, a scale) from an Android app.
 Classic devices work too: pair them in Android's Bluetooth settings (Windows pairs with them at
 the same time and Android asks for the same code), and apps that talk over RFCOMM, such as
@@ -406,6 +408,7 @@ WSA-Rust.exe uninstall-apk <package> --yes
                                      remove such an app; clear-data <package> --yes clears its data
 WSA-Rust.exe memory [default|<GB>]   the memory of WSA's VM, from Android's next start
 WSA-Rust.exe developer-mode [on|off|settings]
+                                     WSA's developer mode (adb 127.0.0.1:58526); settings opens WSA's page
 WSA-Rust.exe keymapper [on|off]      native /dev/uinput keymapper and live editor Ctrl+Shift+K
 WSA-Rust.exe apps-in-windows [on|off]
                                      show or hide Android apps in the Start menu and Windows Settings
@@ -413,7 +416,6 @@ WSA-Rust.exe apps-folder [<name>|off]
                                      keep the Start menu entries of Android apps in one Start menu folder
 WSA-Rust.exe gles31 [on|off]           OpenGL ES 3.1 for Android apps (experimental), from Android's next start
 WSA-Rust.exe vulkan-apps [on|off]      Vulkan for Android apps (experimental), from Android's next start
-                                     WSA's developer mode (adb 127.0.0.1:58526); settings opens WSA's page
 WSA-Rust.exe backup <folder>         copy Android's data (apps, accounts, files) into a new folder there
 WSA-Rust.exe restore <folder> --yes  put such a backup back in place of Android's data
 WSA-Rust.exe launch                  start Android (opens the app chosen with launch-app, else the Play Store
