@@ -16,6 +16,16 @@
 > (wesmar), a separate product. The C++ original is in that repository; `legacy/` in the comments of
 > this one means its Windows app.
 
+> [!WARNING]
+> **State of the project (December 2026): for testing.** WSA-Rust has no published release yet, so
+> there is nothing to download: [build it](#the-windows-app-wsa-rustexe) and install Android from
+> the mirror of the original project (**Source › kvc.pl mirror**, or `install --source mirror`).
+> It has been installed on one Windows 11 PC, where Android starts and the Wi-Fi, Google Play
+> registration, fingerprint and screen lock bridges connect. USB, Bluetooth, NFC, the modem, the
+> keymapper, root, backup, update and uninstall have tests, but nobody has tried the Rust version
+> of them with a running Android. The sections below describe what the program does by design; what
+> they say was tested was tested with WSA-Next.
+
 Android 15 for the **Windows Subsystem for Android 2407** host, built from AOSP source
 (`android-15.0.0_r36`, build `BP1A.250505.005.D1`).
 
@@ -32,19 +42,24 @@ baseline with Android 15 ACK ports), while keeping Microsoft's Windows host and 
 > Zygisk, LSPosed-style frameworks). Its kernel module is built with our kernel and sits unloaded
 > in the signed images until you turn the mode on. See [KernelSU-Next mode](#kernelsu-next-mode).
 
-**Download:** `WSA-Rust.msi` (installer) or `WSA-Rust.zip` (portable) from the [latest release](https://github.com/rtaparay/wsa/releases/latest). What changed, for the app and for the Android image separately: [CHANGELOG.md](CHANGELOG.md).
+**Download:** once there is a release, `WSA-Rust.msi` (installer) or `WSA-Rust.zip` (portable) from [Releases](https://github.com/rtaparay/wsa/releases). What changed, for the app and for the Android image separately: [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
 New to WSA? These are the steps and the commands, as they are typed. Run `WSA-Rust.msi` (or
 unpack `WSA-Rust.zip`); it installs `WSA-Rust.exe` and its 20 language files into
-`C:\Program Files\WSA`, and `WSA-Rust.exe` fetches the Android 15 images on its own.
+`C:\Program Files\WSA`, and `WSA-Rust.exe` fetches the Android 15 images on its own. Until WSA-Rust
+publishes a release, build both files yourself and choose **Source › kvc.pl mirror** first.
+
+Uninstall WSA-Next and Microsoft's WSA before: all of them are the same Windows package, so only
+one can be installed. Back up the Android data you want to keep.
 
 It needs 64-bit Windows 11, version 21H2 or newer: 26H2 is the current release it is tested on,
 and current Windows Insider builds work as well. Still on Windows 10 (version 2004 or newer)? A
 separate, legacy build installs the same Android release:
 [WSA-Next for Windows 10](https://github.com/wesmar/wsa-next/releases/tag/windows10).
-Windows on ARM (Snapdragon X)? Get `WSA-Rust-arm64.msi` from the experimental
+Windows on ARM (Snapdragon X)? WSA-Rust builds for ARM64 but has not been tried there; WSA-Next
+has `WSA-Next-arm64.msi` in its experimental
 [ARM64 preview](https://github.com/wesmar/wsa-next/releases/tag/arm64-preview). Android starts
 and runs 64-bit apps on Snapdragon X. Apps with native code need an `arm64-v8a` build.
 Share test results in [Discussion #24](https://github.com/wesmar/wsa-next/discussions/24).
@@ -188,8 +203,10 @@ Keyboards, mice, hubs, storage and network adapters are never shared. One device
 **Disconnect** gives it back to Windows, and nothing connects again by itself after unplugging or
 a restart. For a vendor-specific device the window can switch Windows to its own WinUSB driver,
 if Windows offers it for that device, and put the original driver back later (**Switch to
-WinUSB**, **Restore original driver**). WSA-Rust never installs a driver package itself. Details
-and tests: [src/usb/README.md](src/usb/README.md). Under the hood it is USB/IP straight over
+WinUSB**, **Restore original driver**). WSA-Rust never installs a driver package itself. The
+design is explained in
+[WSA-Next's src/usb/README.md](https://github.com/wesmar/wsa-next/blob/main/src/usb/README.md); the
+Rust code is in `crates/wsa-usb` and `crates/wsa-usbip`. Under the hood it is USB/IP straight over
 Hyper-V socket `0x57535542` (`WSUB`) into the kernel's VHCI driver, with no network port at all.
 
 **4. Root for Android apps** (optional, off by default): menu **Android › Root and Windows Hello › Root for apps**, or
@@ -303,7 +320,7 @@ mainly for ARM-only apps and games.
 
 `WSA-Rust.exe` installs and updates WSA-Rust: one native Rust executable (no runtime, about
 3 MB) with a Direct2D interface (Windows 11 light and dark themes, Mica, per-monitor DPI) and
-the same functions on the command line. It reads a release **manifest**, downloads only the components
+the same functions on the command line ([what it is written in](#languages-and-technologies)). It reads a release **manifest**, downloads only the components
 that changed, checks them, unpacks them and registers WSA with Windows.
 
 ```mermaid
@@ -745,8 +762,7 @@ their names, and holds the catalog open without write sharing while it is checke
 whose signature was verified are the bytes whose members are read. The publisher signature is a
 mark of origin and trust, not copy protection: anyone may build WSA-Rust from these sources.
 
-**Going back to the previous release.** Every release is tested on the author's own PCs (a laptop
-with Intel Arc graphics, and one with an NVIDIA GeForce next to Intel graphics), but WSA-Rust runs
+**Going back to the previous release.** A release can be tested on a few PCs only, but it runs
 on far more combinations of graphics cards, drivers, Windows builds and displays than one person
 can check. So the previous Android release stays on GitHub in full, signed like the current one,
 as the pre-release `components-<version>` (one at a time: it is replaced when the next release
@@ -1130,10 +1146,37 @@ Microsoft's integration with Android is modular, which is what makes the port pr
 A static scan of the Android 13 framework found no Microsoft hooks inside `framework.jar`
 or `services.jar`.
 
+## Languages and technologies
+
+| Part | Written in |
+|---|---|
+| Window (the front end) | Rust over Win32, drawn with Direct2D and DirectWrite. No HTML, CSS or JavaScript, no embedded browser and no GUI framework |
+| Command line, installer and background host | Rust; Windows APIs through Microsoft's `windows` and `windows-sys` crates |
+| Interface texts | `resources/lang/en.rc` (English) and 20 `.lng` files |
+| Android daemons, HALs and root helpers | C++, the default in an image, and a Rust version of each that no image has run yet (`WSA_RUST_DAEMONS=true`) |
+| Android itself and the kernel | AOSP 15 and Linux 6.18, changed with patches (`android/patches/`, `android/tools/kernel/`) |
+| Build and release tools | PowerShell, shell and Python scripts, and the same in Rust as `cargo xtask` |
+
+The Windows app is a Cargo workspace. `apps/wsa-platform` builds `WSA-Rust.exe` from these crates:
+
+| Crates | What they do |
+|---|---|
+| `wsa-gui`, `wsa-window`, `wsa-dialogs` | the interface: toolkit (controls, themes, menus, accessibility), main window, apps panel and dialogs |
+| `wsa-cli`, `wsa-app` | the command line, and what it shares with the window |
+| `wsa-core`, `wsa-manifest`, `wsa-unpack`, `wsa-net`, `wsa-apk` | install, update, backup and removal; release manifest, unpacking, downloads, Android app files |
+| `wsa-host` | the background host and its notification-area icon |
+| `wsa-bridges`, `wsa-usb`, `wsa-bluetooth`, `wsa-telephony`, `wsa-biometrics`, `wsa-keymap` | the bridges between Windows and Android |
+| `wsa-proto`, `wsa-nci`, `wsa-at`, `wsa-9p`, `wsa-usbip`, `wsa-bt-stack` | the protocols, without Windows code or `unsafe` |
+| `wsa-win`, `wsa-hyperv` | Windows and Hyper-V APIs |
+| `wsa-lang` | translations |
+| `xtask` | build and release tools, not part of the app |
+
 ## What is in this repository
 
 ```
-apps/wsa-platform/, crates/   WSA-Rust.exe, the Windows installer, in Rust
+apps/wsa-platform/            WSA-Rust.exe: the Windows app, in Rust
+crates/                       the libraries it is made of (see above), and xtask
+docs/                         guides in Spanish: setup, building, installing, signing, state of the migration
 resources/language/           translations (*.lng); the build copies them to bin\language
 scripts/build.ps1             builds WSA-Rust.exe (static CRT, Control Flow Guard, CET, /Brepro)
 scripts/build_msi.ps1         builds WSA-Rust.msi (20-language Setup Wizard) and WSA-Rust.zip
@@ -1456,7 +1499,7 @@ flowchart LR
   connects to its host instead) and replace libcuttlefish_utils' base64 with BoringSSL's;
   `patches/system/sepolicy/0002` scopes hal_telephony's hardware rules to non-coredomain HALs,
   as for Bluetooth. The RIL listens on vsock port `0x5753524C` ("WSRL"); the modem bridge in
-  `WSA-Rust.exe` (`src/telephony`) connects when the PC has a mobile broadband modem and plays
+  `WSA-Rust.exe` (`crates/wsa-telephony`) connects when the PC has a mobile broadband modem and plays
   the modem: it answers the AT commands with the Windows mobile broadband API (`mbnapi.h`: SIM,
   registration, signal, service centre, SMS in PDU form). The SIM files Android reads through
   `AT+CRSM` come from a small USIM table (the layouts of Cuttlefish's test card with the real
@@ -1676,6 +1719,28 @@ Not distributed; listed so that the design is understandable.
   start and the VM powers itself off.
 
 ## Building
+
+### The Windows app (`WSA-Rust.exe`)
+
+Needs Windows 11, PowerShell 7, Rust (`rust-toolchain.toml` pins the version) and the Visual Studio
+C++ build tools with the Windows SDK. Setup, step by step and in Spanish:
+[docs/instalar-rust.md](docs/instalar-rust.md).
+
+```
+cargo test --workspace                      # the tests
+cargo run -p wsa-platform -- status         # try the command line without installing
+
+# a test build that runs whole, signed with the test certificate, and its installer
+pwsh .\scripts\build.ps1 -TestPublisher
+pwsh .\scripts\sign-test.ps1 -File bin\WSA-Rust.exe
+pwsh .\scripts\build_msi.ps1 -AllowUnsigned -SignScript .\scripts\sign-test.ps1
+```
+
+The result is `bin\WSA-Rust.msi` and `bin\WSA-Rust.zip`. A `-TestPublisher` build is for your own PC:
+never give it to anyone else. More, in Spanish: [building](docs/compilacion.md),
+[installing and running](docs/instalar-y-ejecutar.md), [signing](docs/firma-codigo.md).
+
+### The Android images
 
 Two products: `wsa_x86_64_gapps` (Google Play out of the box, the main release) and
 `wsa_x86_64` (no Google apps).
@@ -2046,15 +2111,13 @@ Debugging notes:
 
 ## Questions and bug reports
 
-WSA-Next is made by one person on one laptop. How, and why releases come in batches every few
-days, is in [Discussions #44](https://github.com/wesmar/wsa-next/discussions/44). Every report is
-read, and fixes go out with the next release.
-
-* **Something doesn't work:** [open an issue](https://github.com/wesmar/wsa-next/issues/new/choose).
+* **Something doesn't work in WSA-Rust:** [open an issue here](https://github.com/rtaparay/wsa/issues/new/choose),
+  not in WSA-Next: its author does not maintain this version.
   The form shows where to find the version and the logs and asks whether it is the Windows app or
   the Android image; fill in what you can, and if nothing fits, pick "Something else, or not sure".
-* **Questions and ideas:** [Discussions](https://github.com/wesmar/wsa-next/discussions).
-* **Windows on ARM:** [Discussions #24](https://github.com/wesmar/wsa-next/discussions/24).
+* **WSA-Next, the original:** its [issues](https://github.com/wesmar/wsa-next/issues) and
+  [discussions](https://github.com/wesmar/wsa-next/discussions). Numbers like #157 in this document
+  are from there.
 
 ## Thanks
 
@@ -2069,9 +2132,9 @@ Code from these people is in WSA-Rust:
 And thanks to everyone who reports bugs with logs, tests previews on their own hardware and asks
 for the things WSA never had, like NFC (#115).
 
-## Support
+## Support the original author
 
-WSA-Next is free and stays free. If it is useful to you and you want to help:
+WSA-Rust exists because of WSA-Next, which is free and stays free. To help its author:
 
 | Method | Details |
 |---|---|
