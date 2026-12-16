@@ -1,0 +1,28 @@
+inputflinger: keep the device id of WSA's mouse events.
+
+The dispatcher gives injected events the device id of no device unless they passed through an
+input filter. InputManagerService now gives the pointer events of WSA's input bridge the id of
+Microsoft's virtual_touchscreen and sets policy flag 0x10000000 (frameworks/base patch 0014):
+the dispatcher keeps the id for motion events with that flag and clears the flag. Apps that
+ignore input from no device, such as WhatsApp Business at registration, then take the clicks.
+
+diff --git a/services/inputflinger/dispatcher/InputDispatcher.cpp b/services/inputflinger/dispatcher/InputDispatcher.cpp
+index cd4ed5c..722da6f 100644
+--- a/services/inputflinger/dispatcher/InputDispatcher.cpp
++++ b/services/inputflinger/dispatcher/InputDispatcher.cpp
+@@ -4854,6 +4854,15 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
+     if (policyFlags & POLICY_FLAG_FILTERED) {
+         resolvedDeviceId = event->getDeviceId();
+     }
++    // WSA-Rust: InputManagerService sets this for the pointer events of WSA's input bridge (the
++    // Windows mouse), which it has given the id of Microsoft's virtual_touchscreen: apps that
++    // ignore input from no device take them. Only motion events carry it.
++    constexpr uint32_t WSA_POLICY_FLAG_KEEP_DEVICE_ID = 0x10000000;
++    if ((policyFlags & WSA_POLICY_FLAG_KEEP_DEVICE_ID) &&
++        event->getType() == InputEventType::MOTION) {
++        resolvedDeviceId = event->getDeviceId();
++    }
++    policyFlags &= ~WSA_POLICY_FLAG_KEEP_DEVICE_ID;
+ 
+     const bool isAsync = syncMode == InputEventInjectionSync::NONE;
+     auto injectionState = std::make_shared<InjectionState>(targetUid, isAsync);

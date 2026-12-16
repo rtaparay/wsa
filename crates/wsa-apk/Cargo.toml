@@ -1,0 +1,21 @@
+[package]
+name = "wsa-apk"
+description = "ZIP, binary AndroidManifest (AXML) and APK/APKS/XAPK/OBB inspection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Raw deflate for APK entries (replaces legacy/third_party/puff). Pure Rust, no unsafe in the
+# inflater we use; default features give the streaming `InflateState` (alloc) and, for the tests,
+# the compressor.
+miniz_oxide = "0.9.1"
+# CRC-32 of every entry read, checked against the central directory.
+crc32fast = "1.5.6"
+
+[lints]
+workspace = true

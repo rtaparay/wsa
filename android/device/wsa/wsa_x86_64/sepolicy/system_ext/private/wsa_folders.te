@@ -1,0 +1,27 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# Windows drives and folders in Android (device/wsa/wsa_x86_64/folders): wsa-folders takes the list of
+# shares from WSA-Rust on Windows (vsock port "WSFD", the Windows host only) and mounts each one, a 9p
+# file system over a vsock connection to Windows' Plan9 server, at /data/media/0/PC/<name> (/sdcard/PC)
+# with the context of MediaProvider's files there, as WSA's mount_shared_folder does for
+# /sdcard/Windows. That context carries the user's MLS categories: setting it needs mlstrustedsubject,
+# like vold.
+type wsa_folders, domain, coredomain, mlstrustedsubject;
+type wsa_folders_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(wsa_folders)
+
+allow wsa_folders self:vsock_socket { create bind listen accept connect read write getattr getopt setopt shutdown };
+# The 9p client's kernel worker reads, writes and closes the connection it was handed (trans=fd).
+allow kernel wsa_folders:fd use;
+allow kernel wsa_folders:vsock_socket { read write getattr getopt setopt shutdown };
+
+allow wsa_folders self:global_capability_class_set sys_admin;  # mount(2), umount(2)
+get_prop(wsa_folders, system_prop)  # external_storage.emulated_0.on_mounted_done (WSA's init)
+
+# /data/media/0/PC, its .nomedia and a folder per share, made like MediaProvider's own folders.
+allow wsa_folders media_userdir_file:dir search;
+allow wsa_folders media_rw_data_file:dir { create_dir_perms mounton relabelfrom relabelto };
+allow wsa_folders media_rw_data_file:file { create_file_perms relabelfrom relabelto };
+# The mount: its context= option relabels the new file system, unlabeled until then.
+allow wsa_folders unlabeled:filesystem relabelfrom;
+allow wsa_folders media_rw_data_file:filesystem { relabelfrom relabelto mount unmount };

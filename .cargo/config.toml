@@ -1,0 +1,21 @@
+# Hardening of the Windows builds, the equivalent of legacy/WSA-Next.vcxproj:
+# /MT (static CRT), /guard:cf, CET on x64 and /Brepro. scripts/build.ps1 adds --remap-path-prefix.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "control-flow-guard",
+  "-C", "link-arg=/Brepro",
+  "-C", "link-arg=/CETCOMPAT",
+]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "control-flow-guard",
+  "-C", "link-arg=/Brepro",
+]
+
+[alias]
+# Crates that build and test on any OS (no Windows APIs).
+portable-test = "test -p wsa-proto -p wsa-lang -p wsa-manifest -p wsa-unpack -p wsa-apk -p wsa-usbip -p wsa-nci -p wsa-at -p wsa-9p -p wsa-bt-stack"
+xtask = ["run", "--quiet", "--release", "--config", "profile.release.package.zstd-sys.opt-level=3", "-p", "xtask", "--"]

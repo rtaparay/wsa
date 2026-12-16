@@ -1,0 +1,9 @@
+12-15 10:00:00.100  900  900 I WSA     : WSA System Service started
+12-15 10:00:00.200  900  900 I WSA     : wsasystemserverservice service added
+12-15 10:00:00.300  900  900 I SystemUI: WsaSystemUIInitializer: Initializing
+12-15 10:00:00.400  900  900 I SystemUI: WsaSystemUIInitializer: redirection: Initialize complete
+12-15 10:00:00.500  900  900 I Other   : Initialize complete, then WsaStatusBar
+12-15 10:00:00.600  900  900 E AndroidRuntime: FATAL EXCEPTION: main
+12-15 10:00:00.700  900  900 E Reporter: Fatal Exception: java.lang.Error
+12-15 10:00:00.800  900  900 W auditd  : avc:  denied  { write } for
+12-15 10:00:00.900  900  900 W auditd  : avc: denied with one space

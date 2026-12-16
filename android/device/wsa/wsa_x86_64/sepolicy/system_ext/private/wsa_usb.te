@@ -1,0 +1,16 @@
+# One host-only stream handed to VHCI. No module loading or access to USB devices.
+type wsa_usb, domain, coredomain;
+type wsa_usb_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(wsa_usb)
+
+type sysfs_wsa_usb_attach, fs_type, sysfs_type;
+type sysfs_wsa_usb_status, fs_type, sysfs_type;
+allow init sysfs_wsa_usb_attach:file setattr;
+allow wsa_usb sysfs:dir search;
+allow wsa_usb sysfs_wsa_usb_status:file { open read getattr };
+allow wsa_usb sysfs_wsa_usb_attach:file { open write };
+allow wsa_usb self:vsock_socket { create bind listen accept read write getattr };
+
+# vhci_rx and vhci_tx use the stream after the importer has closed its own descriptor.
+allow kernel wsa_usb:fd use;
+allow kernel wsa_usb:vsock_socket { read write shutdown };

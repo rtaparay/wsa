@@ -1,0 +1,17 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# The proxy Windows uses, for Android (device/wsa/wsa_x86_64/proxy, D#112): wsa-proxy listens on
+# 127.0.0.1 for the connections apps make to Android's global proxy and hands each one to WSA-Rust.exe
+# over vsock (ports "WSPX" and "WSPD", the Windows host only). The port goes to sys.wsa.proxy, which
+# WSA-Rust's service in system_server makes the global proxy. Nothing else: no binder, no files.
+type wsa_proxy, domain, coredomain;
+type wsa_proxy_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(wsa_proxy)
+net_domain(wsa_proxy)
+
+allow wsa_proxy self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };
+allow wsa_proxy self:tcp_socket { create bind listen accept read write getattr getopt setopt shutdown };
+
+system_internal_prop(wsa_proxy_prop)
+set_prop(wsa_proxy, wsa_proxy_prop)
+get_prop(system_server, wsa_proxy_prop)

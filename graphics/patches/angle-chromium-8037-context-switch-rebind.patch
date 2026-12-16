@@ -1,0 +1,76 @@
+From: Marek Wesolowski (wesmar) - WSA-Next
+Subject: [PATCH] Rebind instead of resyncing everything on a context switch (b/177574181)
+
+With angle_force_context_check_every_call, a call from a context other than the last one made
+DirtyContextIfNeeded() run dirtyAllState(): all state bits and all dirty objects. WSA's gfxstream
+drives one GL context per guest context from many threads, so contexts switch many times per
+frame; resyncing every bound object each time cost a quarter of the WebGL frame rate (Aquarium,
+30000 fish, Intel Arc 140V: 31.2 fps with Microsoft's ANGLE, 23.4 with dirtyAllState, 30.4 with
+this change).
+
+Rebind the way makeCurrent does instead: all state bits, GLES1 state, and the backend's
+onMakeCurrent() (per-context caches and active queries), but not the objects' own dirty state.
+Shared objects already notify every context that binds them; vertex arrays and framebuffers
+belong to one context. If the backend cannot rebind, fall back to dirtyAllState().
+
+Base: ANGLE chromium/8037 (M154) b52e7ee002499a95cb740fb74ed729fd2ecb906d
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index 511c080..882dd72 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -9870,6 +9870,13 @@ void Context::dirtyAllState()
+     getMutableGLES1State()->setAllDirty();
+ }
+ 
++angle::Result Context::onSwitchedFromOtherContext()
++{
++    mState.setAllDirtyBits();
++    getMutableGLES1State()->setAllDirty();
++    return mImplementation->onMakeCurrent(this);
++}
++
+ void Context::finishImmutable() const
+ {
+     ANGLE_CONTEXT_TRY(mImplementation->finish(this));
+diff --git a/src/libANGLE/Context.h b/src/libANGLE/Context.h
+index e921de3..e66da06 100644
+--- a/src/libANGLE/Context.h
++++ b/src/libANGLE/Context.h
+@@ -934,6 +934,12 @@ class Context final : public egl::LabeledObject, angle::NonCopyable, public angl
+ 
+     bool supportsGeometryOrTesselation() const;
+     void dirtyAllState();
++    // ANGLE_FORCE_CONTEXT_CHECK_EVERY_CALL: this context makes a call after another context made
++    // the last one (another thread, its own current context). Rebinds the way makeCurrent does -
++    // all state bits, and the backend's per-context caches and active queries - but leaves the
++    // objects' own dirty state alone: shared objects report their changes to every context that
++    // binds them, and vertex arrays and framebuffers belong to one context.
++    angle::Result onSwitchedFromOtherContext();
+ 
+     bool isDestroyed() const { return mIsDestroyed; }
+     void setIsDestroyed() { mIsDestroyed = true; }
+diff --git a/src/libGLESv2/global_state.h b/src/libGLESv2/global_state.h
+index e25953d..712181c 100644
+--- a/src/libGLESv2/global_state.h
++++ b/src/libGLESv2/global_state.h
+@@ -174,13 +174,17 @@ ANGLE_INLINE Context *GetValidContext(GLeglDisplayANGLE dpy, GLeglContextANGLE c
+ void GenerateContextLostErrorOnCurrentGlobalContext(angle::EntryPoint entryPoint);
+ 
+ #if defined(ANGLE_FORCE_CONTEXT_CHECK_EVERY_CALL)
+-// TODO(b/177574181): This should be handled in a backend-specific way.
+-// if previous context different from current context, dirty all state
++// If the previous call came from a different context, rebind this one (b/177574181). A full
++// dirtyAllState() also resynced every bound object on each switch, which cost WSA's gfxstream (one
++// context per guest context, switching many times per frame) a quarter of its frame rate.
+ static ANGLE_INLINE void DirtyContextIfNeeded(Context *context)
+ {
+     if (context && context != egl::GetGlobalLastContext())
+     {
+-        context->dirtyAllState();
++        if (context->onSwitchedFromOtherContext() != angle::Result::Continue)
++        {
++            context->dirtyAllState();  // the backend could not rebind: resync everything
++        }
+         SetGlobalLastContext(context);
+     }
+ }

@@ -1,0 +1,2314 @@
+From 3d357f748043d7ccf74bd9f2181e2ebad905f75a Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 10:41:24 +0100
+Subject: [PATCH 1/3] Android common kernel features for WSA-Rust on 6.18
+
+Port from AOSP kernel/common android15-6.6, adapted to the 6.18 API:
+- ashmem (drivers/staging/android): Android 15 libcutils still uses
+  /dev/ashmem unless sys.use_memfd is set; shrinker_alloc/register,
+  mm_get_unmapped_area, no 16K page_size_compat
+- xt_quota2 (net/netfilter): netd bandwidth quotas; strscpy
+- uid_sys_stats (drivers/misc): /proc/uid_io, /proc/uid_cputime;
+  task exit via the sched_process_exit tracepoint instead of the ACK
+  profile notifier, fsync count reported as 0 (no ioac.syscfs upstream)
+---
+ drivers/misc/Kconfig                  |    8 +
+ drivers/misc/Makefile                 |    1 +
+ drivers/misc/uid_sys_stats.c          |  598 +++++++++++++++
+ drivers/staging/Kconfig               |    2 +
+ drivers/staging/Makefile              |    1 +
+ drivers/staging/android/Kconfig       |   15 +
+ drivers/staging/android/Makefile      |    4 +
+ drivers/staging/android/ashmem.c      | 1010 +++++++++++++++++++++++++
+ drivers/staging/android/ashmem.h      |   27 +
+ drivers/staging/android/uapi/ashmem.h |   44 ++
+ include/linux/netfilter/xt_quota2.h   |   26 +
+ net/netfilter/Kconfig                 |   23 +
+ net/netfilter/Makefile                |    1 +
+ net/netfilter/xt_quota2.c             |  398 ++++++++++
+ 14 files changed, 2158 insertions(+)
+ create mode 100644 drivers/misc/uid_sys_stats.c
+ create mode 100644 drivers/staging/android/Kconfig
+ create mode 100644 drivers/staging/android/Makefile
+ create mode 100644 drivers/staging/android/ashmem.c
+ create mode 100644 drivers/staging/android/ashmem.h
+ create mode 100644 drivers/staging/android/uapi/ashmem.h
+ create mode 100644 include/linux/netfilter/xt_quota2.h
+ create mode 100644 net/netfilter/xt_quota2.c
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index b9c11f673..7bbf06da3 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -658,6 +658,14 @@ source "drivers/misc/cardreader/Kconfig"
+ source "drivers/misc/uacce/Kconfig"
+ source "drivers/misc/pvpanic/Kconfig"
+ source "drivers/misc/mchp_pci1xxxx/Kconfig"
++config UID_SYS_STATS
++	bool "Per-UID statistics"
++	depends on PROFILING && TASK_XACCT && TASK_IO_ACCOUNTING
++	help
++	  Per UID based cpu time statistics exported to /proc/uid_cputime
++	  Per UID based io statistics exported to /proc/uid_io
++	  Per UID based procstat control in /proc/uid_procstat
++
+ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index b32a2597d..202b0eec8 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -72,6 +72,7 @@ obj-$(CONFIG_MARVELL_CN10K_DPI)	+= mrvl_cn10k_dpi.o
+ lan966x-pci-objs		:= lan966x_pci.o
+ lan966x-pci-objs		+= lan966x_pci.dtbo.o
+ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
++obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
+new file mode 100644
+index 000000000..fb29a8569
+--- /dev/null
++++ b/drivers/misc/uid_sys_stats.c
+@@ -0,0 +1,598 @@
++/* drivers/misc/uid_sys_stats.c
++ *
++ * Copyright (C) 2014 - 2015 Google, Inc.
++ *
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/atomic.h>
++#include <linux/err.h>
++#include <linux/hashtable.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/list.h>
++#include <linux/llist.h>
++#include <linux/mm.h>
++#include <linux/proc_fs.h>
++#include <trace/events/sched.h>
++#include <linux/sched/cputime.h>
++#include <linux/seq_file.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/spinlock_types.h>
++
++#define UID_HASH_BITS	10
++#define UID_HASH_NUMS	(1 << UID_HASH_BITS)
++DECLARE_HASHTABLE(hash_table, UID_HASH_BITS);
++/* uid_lock[bkt] ensure consistency of hash_table[bkt] */
++spinlock_t uid_lock[UID_HASH_NUMS];
++
++#define for_each_bkt(bkt) \
++	for (bkt = 0; bkt < HASH_SIZE(hash_table); bkt++)
++
++/* iterate over all uid_entrys hashing to the same bkt */
++#define for_each_uid_entry(uid_entry, bkt) \
++	hlist_for_each_entry(uid_entry, &hash_table[bkt], hash)
++
++#define for_each_uid_entry_safe(uid_entry, tmp, bkt) \
++	hlist_for_each_entry_safe(uid_entry, tmp,\
++			&hash_table[bkt], hash)
++
++static struct proc_dir_entry *cpu_parent;
++static struct proc_dir_entry *io_parent;
++static struct proc_dir_entry *proc_parent;
++
++struct io_stats {
++	u64 read_bytes;
++	u64 write_bytes;
++	u64 rchar;
++	u64 wchar;
++	u64 fsync;
++};
++
++#define UID_STATE_FOREGROUND	0
++#define UID_STATE_BACKGROUND	1
++#define UID_STATE_TOTAL_LAST	2
++#define UID_STATE_DEAD_TASKS	3
++#define UID_STATE_SIZE		4
++
++#define MAX_TASK_COMM_LEN 256
++
++struct task_entry {
++	char comm[MAX_TASK_COMM_LEN];
++	pid_t pid;
++	struct io_stats io[UID_STATE_SIZE];
++	struct hlist_node hash;
++};
++
++struct uid_entry {
++	uid_t uid;
++	u64 utime;
++	u64 stime;
++	int state;
++	struct io_stats io[UID_STATE_SIZE];
++	struct hlist_node hash;
++};
++
++static void init_hash_table_and_lock(void)
++{
++	int i;
++
++	hash_init(hash_table);
++	for (i = 0; i < UID_HASH_NUMS; i++)
++		spin_lock_init(&uid_lock[i]);
++}
++
++static inline int uid_to_bkt(uid_t uid)
++{
++	return hash_min(uid, HASH_BITS(hash_table));
++}
++
++static inline int trylock_uid(uid_t uid)
++{
++	return spin_trylock(&uid_lock[uid_to_bkt(uid)]);
++}
++
++static inline void lock_uid(uid_t uid)
++{
++	spin_lock(&uid_lock[uid_to_bkt(uid)]);
++}
++
++static inline void unlock_uid(uid_t uid)
++{
++	spin_unlock(&uid_lock[uid_to_bkt(uid)]);
++}
++
++static inline void lock_uid_by_bkt(u32 bkt)
++{
++	spin_lock(&uid_lock[bkt]);
++}
++
++static inline void unlock_uid_by_bkt(u32 bkt)
++{
++	spin_unlock(&uid_lock[bkt]);
++}
++
++static u64 compute_write_bytes(struct task_io_accounting *ioac)
++{
++	if (ioac->write_bytes <= ioac->cancelled_write_bytes)
++		return 0;
++
++	return ioac->write_bytes - ioac->cancelled_write_bytes;
++}
++
++static void compute_io_bucket_stats(struct io_stats *io_bucket,
++					struct io_stats *io_curr,
++					struct io_stats *io_last,
++					struct io_stats *io_dead)
++{
++	/* tasks could switch to another uid group, but its io_last in the
++	 * previous uid group could still be positive.
++	 * therefore before each update, do an overflow check first
++	 */
++	int64_t delta;
++
++	delta = io_curr->read_bytes + io_dead->read_bytes -
++		io_last->read_bytes;
++	io_bucket->read_bytes += delta > 0 ? delta : 0;
++	delta = io_curr->write_bytes + io_dead->write_bytes -
++		io_last->write_bytes;
++	io_bucket->write_bytes += delta > 0 ? delta : 0;
++	delta = io_curr->rchar + io_dead->rchar - io_last->rchar;
++	io_bucket->rchar += delta > 0 ? delta : 0;
++	delta = io_curr->wchar + io_dead->wchar - io_last->wchar;
++	io_bucket->wchar += delta > 0 ? delta : 0;
++	delta = io_curr->fsync + io_dead->fsync - io_last->fsync;
++	io_bucket->fsync += delta > 0 ? delta : 0;
++
++	io_last->read_bytes = io_curr->read_bytes;
++	io_last->write_bytes = io_curr->write_bytes;
++	io_last->rchar = io_curr->rchar;
++	io_last->wchar = io_curr->wchar;
++	io_last->fsync = io_curr->fsync;
++
++	memset(io_dead, 0, sizeof(struct io_stats));
++}
++
++static struct uid_entry *find_uid_entry(uid_t uid)
++{
++	struct uid_entry *uid_entry;
++	u32 bkt = uid_to_bkt(uid);
++
++	for_each_uid_entry(uid_entry, bkt) {
++		if (uid_entry->uid == uid)
++			return uid_entry;
++	}
++	return NULL;
++}
++
++static struct uid_entry *find_or_register_uid(uid_t uid)
++{
++	struct uid_entry *uid_entry;
++
++	uid_entry = find_uid_entry(uid);
++	if (uid_entry)
++		return uid_entry;
++
++	uid_entry = kzalloc(sizeof(struct uid_entry), GFP_ATOMIC);
++	if (!uid_entry)
++		return NULL;
++
++	uid_entry->uid = uid;
++	hash_add(hash_table, &uid_entry->hash, uid);
++
++	return uid_entry;
++}
++
++static void calc_uid_cputime(struct uid_entry *uid_entry,
++			u64 *total_utime, u64 *total_stime)
++{
++	struct user_namespace *user_ns = current_user_ns();
++	struct task_struct *p, *t;
++	u64 utime, stime;
++	uid_t uid;
++
++	rcu_read_lock();
++	for_each_process(p) {
++		uid = from_kuid_munged(user_ns, task_uid(p));
++
++		if (uid != uid_entry->uid)
++			continue;
++
++		for_each_thread(p, t) {
++			/* avoid double accounting of dying threads */
++			if (!(t->flags & PF_EXITING)) {
++				task_cputime_adjusted(t, &utime, &stime);
++				*total_utime += utime;
++				*total_stime += stime;
++			}
++		}
++	}
++	rcu_read_unlock();
++}
++
++static int uid_cputime_show(struct seq_file *m, void *v)
++{
++	struct uid_entry *uid_entry = NULL;
++	u32 bkt;
++
++	for_each_bkt(bkt) {
++		lock_uid_by_bkt(bkt);
++		for_each_uid_entry(uid_entry, bkt) {
++			u64 total_utime = uid_entry->utime;
++			u64 total_stime = uid_entry->stime;
++
++			calc_uid_cputime(uid_entry, &total_utime, &total_stime);
++			seq_printf(m, "%d: %llu %llu\n", uid_entry->uid,
++				ktime_to_us(total_utime), ktime_to_us(total_stime));
++		}
++		unlock_uid_by_bkt(bkt);
++	}
++
++	return 0;
++}
++
++static int uid_cputime_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, uid_cputime_show, pde_data(inode));
++}
++
++static const struct proc_ops uid_cputime_fops = {
++	.proc_open	= uid_cputime_open,
++	.proc_read	= seq_read,
++	.proc_lseek	= seq_lseek,
++	.proc_release	= single_release,
++};
++
++static int uid_remove_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, NULL, NULL);
++}
++
++static ssize_t uid_remove_write(struct file *file,
++			const char __user *buffer, size_t count, loff_t *ppos)
++{
++	char uids[128];
++	char *start_uid, *end_uid = NULL;
++	long int uid_start = 0, uid_end = 0;
++
++	if (count >= sizeof(uids))
++		count = sizeof(uids) - 1;
++
++	if (copy_from_user(uids, buffer, count))
++		return -EFAULT;
++
++	uids[count] = '\0';
++	end_uid = uids;
++	start_uid = strsep(&end_uid, "-");
++
++	if (!start_uid || !end_uid)
++		return -EINVAL;
++
++	if (kstrtol(start_uid, 10, &uid_start) != 0 ||
++		kstrtol(end_uid, 10, &uid_end) != 0) {
++		return -EINVAL;
++	}
++
++	for (; uid_start <= uid_end; uid_start++) {
++		struct uid_entry *uid_entry;
++		struct hlist_node *tmp;
++		u32 bkt = uid_to_bkt((uid_t)uid_start);
++
++		lock_uid(uid_start);
++		for_each_uid_entry_safe(uid_entry, tmp, bkt) {
++			if (uid_start == uid_entry->uid) {
++				hash_del(&uid_entry->hash);
++				kfree(uid_entry);
++			}
++		}
++		unlock_uid(uid_start);
++	}
++
++	return count;
++}
++
++static const struct proc_ops uid_remove_fops = {
++	.proc_open	= uid_remove_open,
++	.proc_release	= single_release,
++	.proc_write	= uid_remove_write,
++};
++
++static void __add_uid_io_stats(struct uid_entry *uid_entry,
++			struct task_io_accounting *ioac, int slot)
++{
++	struct io_stats *io_slot = &uid_entry->io[slot];
++
++	io_slot->read_bytes += ioac->read_bytes;
++	io_slot->write_bytes += compute_write_bytes(ioac);
++	io_slot->rchar += ioac->rchar;
++	io_slot->wchar += ioac->wchar;
++	/* upstream task_io_accounting has no fsync counter (ACK's syscfs) */
++}
++
++static void add_uid_io_stats(struct uid_entry *uid_entry,
++			struct task_struct *task, int slot)
++{
++	struct task_entry *task_entry __maybe_unused;
++
++	/* avoid double accounting of dying threads */
++	if (slot != UID_STATE_DEAD_TASKS && (task->flags & PF_EXITING))
++		return;
++
++	__add_uid_io_stats(uid_entry, &task->ioac, slot);
++}
++
++static void update_io_stats_uid(struct uid_entry *uid_entry)
++{
++	struct user_namespace *user_ns = current_user_ns();
++	struct task_struct *p, *t;
++	struct io_stats io;
++
++	memset(&io, 0, sizeof(struct io_stats));
++
++	rcu_read_lock();
++	for_each_process(p) {
++		uid_t uid = from_kuid_munged(user_ns, task_uid(p));
++
++		if (uid != uid_entry->uid)
++			continue;
++
++		for_each_thread(p, t) {
++			/* avoid double accounting of dying threads */
++			if (!(t->flags & PF_EXITING)) {
++				io.read_bytes += t->ioac.read_bytes;
++				io.write_bytes += compute_write_bytes(&t->ioac);
++				io.rchar += t->ioac.rchar;
++				io.wchar += t->ioac.wchar;
++			}
++		}
++	}
++	rcu_read_unlock();
++
++	compute_io_bucket_stats(&uid_entry->io[uid_entry->state], &io,
++					&uid_entry->io[UID_STATE_TOTAL_LAST],
++					&uid_entry->io[UID_STATE_DEAD_TASKS]);
++}
++
++static int uid_io_show(struct seq_file *m, void *v)
++{
++
++	struct uid_entry *uid_entry = NULL;
++	u32 bkt;
++
++	for_each_bkt(bkt) {
++		lock_uid_by_bkt(bkt);
++		for_each_uid_entry(uid_entry, bkt) {
++
++			update_io_stats_uid(uid_entry);
++
++			seq_printf(m, "%d %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
++				uid_entry->uid,
++				uid_entry->io[UID_STATE_FOREGROUND].rchar,
++				uid_entry->io[UID_STATE_FOREGROUND].wchar,
++				uid_entry->io[UID_STATE_FOREGROUND].read_bytes,
++				uid_entry->io[UID_STATE_FOREGROUND].write_bytes,
++				uid_entry->io[UID_STATE_BACKGROUND].rchar,
++				uid_entry->io[UID_STATE_BACKGROUND].wchar,
++				uid_entry->io[UID_STATE_BACKGROUND].read_bytes,
++				uid_entry->io[UID_STATE_BACKGROUND].write_bytes,
++				uid_entry->io[UID_STATE_FOREGROUND].fsync,
++				uid_entry->io[UID_STATE_BACKGROUND].fsync);
++		}
++		unlock_uid_by_bkt(bkt);
++	}
++
++	return 0;
++}
++
++static int uid_io_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, uid_io_show, pde_data(inode));
++}
++
++static const struct proc_ops uid_io_fops = {
++	.proc_open	= uid_io_open,
++	.proc_read	= seq_read,
++	.proc_lseek	= seq_lseek,
++	.proc_release	= single_release,
++};
++
++static int uid_procstat_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, NULL, NULL);
++}
++
++static ssize_t uid_procstat_write(struct file *file,
++			const char __user *buffer, size_t count, loff_t *ppos)
++{
++	struct uid_entry *uid_entry;
++	uid_t uid;
++	int argc, state;
++	char input[128];
++
++	if (count >= sizeof(input))
++		return -EINVAL;
++
++	if (copy_from_user(input, buffer, count))
++		return -EFAULT;
++
++	input[count] = '\0';
++
++	argc = sscanf(input, "%u %d", &uid, &state);
++	if (argc != 2)
++		return -EINVAL;
++
++	if (state != UID_STATE_BACKGROUND && state != UID_STATE_FOREGROUND)
++		return -EINVAL;
++
++	lock_uid(uid);
++	uid_entry = find_or_register_uid(uid);
++	if (!uid_entry) {
++		unlock_uid(uid);
++		return -EINVAL;
++	}
++
++	if (uid_entry->state == state) {
++		unlock_uid(uid);
++		return count;
++	}
++
++	update_io_stats_uid(uid_entry);
++	uid_entry->state = state;
++	unlock_uid(uid);
++
++	return count;
++}
++
++static const struct proc_ops uid_procstat_fops = {
++	.proc_open	= uid_procstat_open,
++	.proc_release	= single_release,
++	.proc_write	= uid_procstat_write,
++};
++
++struct update_stats_work {
++	uid_t uid;
++	struct task_io_accounting ioac;
++	u64 utime;
++	u64 stime;
++	struct llist_node node;
++};
++
++static LLIST_HEAD(work_usw);
++
++static void update_stats_workfn(struct work_struct *work)
++{
++	struct update_stats_work *usw, *t;
++	struct uid_entry *uid_entry;
++	struct task_entry *task_entry __maybe_unused;
++	struct llist_node *node;
++
++	node = llist_del_all(&work_usw);
++	llist_for_each_entry_safe(usw, t, node, node) {
++		lock_uid(usw->uid);
++		uid_entry = find_uid_entry(usw->uid);
++		if (!uid_entry)
++			goto next;
++
++		uid_entry->utime += usw->utime;
++		uid_entry->stime += usw->stime;
++
++		__add_uid_io_stats(uid_entry, &usw->ioac, UID_STATE_DEAD_TASKS);
++next:
++		unlock_uid(usw->uid);
++		kfree(usw);
++	}
++
++}
++static DECLARE_WORK(update_stats_work, update_stats_workfn);
++
++static int process_notifier(struct notifier_block *self,
++			unsigned long cmd, void *v)
++{
++	struct task_struct *task = v;
++	struct uid_entry *uid_entry;
++	u64 utime, stime;
++	uid_t uid;
++
++	if (!task)
++		return NOTIFY_OK;
++
++	uid = from_kuid_munged(current_user_ns(), task_uid(task));
++	if (!trylock_uid(uid)) {
++		struct update_stats_work *usw;
++
++		usw = kmalloc(sizeof(struct update_stats_work), GFP_ATOMIC);
++		if (usw) {
++			usw->uid = uid;
++			/*
++			 * Copy task->ioac since task might be destroyed before
++			 * the work is later performed.
++			 */
++			usw->ioac = task->ioac;
++			task_cputime_adjusted(task, &usw->utime, &usw->stime);
++			llist_add(&usw->node, &work_usw);
++			schedule_work(&update_stats_work);
++		}
++		return NOTIFY_OK;
++	}
++
++	uid_entry = find_or_register_uid(uid);
++	if (!uid_entry) {
++		pr_err("%s: failed to find uid %d\n", __func__, uid);
++		goto exit;
++	}
++
++	task_cputime_adjusted(task, &utime, &stime);
++	uid_entry->utime += utime;
++	uid_entry->stime += stime;
++
++	add_uid_io_stats(uid_entry, task, UID_STATE_DEAD_TASKS);
++
++exit:
++	unlock_uid(uid);
++	return NOTIFY_OK;
++}
++
++/* ACK hooks task exit with profile_event_register(PROFILE_TASK_EXIT); upstream has the
++ * sched_process_exit tracepoint in the same do_exit() path, while task->ioac is still valid. */
++static void uid_sys_stats_task_exit(void *data, struct task_struct *task, bool group_dead)
++{
++	process_notifier(NULL, 0, task);
++}
++
++static int __init proc_uid_sys_stats_init(void)
++{
++	init_hash_table_and_lock();
++
++	cpu_parent = proc_mkdir("uid_cputime", NULL);
++	if (!cpu_parent) {
++		pr_err("%s: failed to create uid_cputime proc entry\n",
++			__func__);
++		goto err;
++	}
++
++	proc_create_data("remove_uid_range", 0222, cpu_parent,
++		&uid_remove_fops, NULL);
++	proc_create_data("show_uid_stat", 0444, cpu_parent,
++		&uid_cputime_fops, NULL);
++
++	io_parent = proc_mkdir("uid_io", NULL);
++	if (!io_parent) {
++		pr_err("%s: failed to create uid_io proc entry\n",
++			__func__);
++		goto err;
++	}
++
++	proc_create_data("stats", 0444, io_parent,
++		&uid_io_fops, NULL);
++
++	proc_parent = proc_mkdir("uid_procstat", NULL);
++	if (!proc_parent) {
++		pr_err("%s: failed to create uid_procstat proc entry\n",
++			__func__);
++		goto err;
++	}
++
++	proc_create_data("set", 0222, proc_parent,
++		&uid_procstat_fops, NULL);
++
++	register_trace_sched_process_exit(uid_sys_stats_task_exit, NULL);
++
++	return 0;
++
++err:
++	remove_proc_subtree("uid_cputime", NULL);
++	remove_proc_subtree("uid_io", NULL);
++	remove_proc_subtree("uid_procstat", NULL);
++	return -ENOMEM;
++}
++
++early_initcall(proc_uid_sys_stats_init);
+diff --git a/drivers/staging/Kconfig b/drivers/staging/Kconfig
+index 075e775d3..21be85e02 100644
+--- a/drivers/staging/Kconfig
++++ b/drivers/staging/Kconfig
+@@ -24,6 +24,8 @@ menuconfig STAGING
+ 
+ if STAGING
+ 
++source "drivers/staging/android/Kconfig"
++
+ source "drivers/staging/rtl8723bs/Kconfig"
+ 
+ source "drivers/staging/octeon/Kconfig"
+diff --git a/drivers/staging/Makefile b/drivers/staging/Makefile
+index e681e4035..c5ee498b6 100644
+--- a/drivers/staging/Makefile
++++ b/drivers/staging/Makefile
+@@ -2,6 +2,7 @@
+ # Makefile for staging directory
+ 
+ obj-y				+= media/
++obj-y				+= android/
+ obj-$(CONFIG_RTL8723BS)		+= rtl8723bs/
+ obj-$(CONFIG_OCTEON_ETHERNET)	+= octeon/
+ obj-$(CONFIG_VME_BUS)		+= vme_user/
+diff --git a/drivers/staging/android/Kconfig b/drivers/staging/android/Kconfig
+new file mode 100644
+index 000000000..36f44131e
+--- /dev/null
++++ b/drivers/staging/android/Kconfig
+@@ -0,0 +1,15 @@
++# SPDX-License-Identifier: GPL-2.0
++menu "Android"
++
++config ASHMEM
++	bool "Enable the Anonymous Shared Memory Subsystem"
++	depends on SHMEM
++	help
++	  The ashmem subsystem is a new shared memory allocator, similar to
++	  POSIX SHM but with different behavior and sporting a simpler
++	  file-based API.
++
++	  It is, in theory, a good memory allocator for low-memory devices,
++	  because it can discard shared memory units when under memory pressure.
++
++endmenu
+diff --git a/drivers/staging/android/Makefile b/drivers/staging/android/Makefile
+new file mode 100644
+index 000000000..e9a55a5e6
+--- /dev/null
++++ b/drivers/staging/android/Makefile
+@@ -0,0 +1,4 @@
++# SPDX-License-Identifier: GPL-2.0
++ccflags-y += -I$(src)			# needed for trace events
++
++obj-$(CONFIG_ASHMEM)			+= ashmem.o
+diff --git a/drivers/staging/android/ashmem.c b/drivers/staging/android/ashmem.c
+new file mode 100644
+index 000000000..a74933262
+--- /dev/null
++++ b/drivers/staging/android/ashmem.c
+@@ -0,0 +1,1010 @@
++// SPDX-License-Identifier: GPL-2.0
++/* mm/ashmem.c
++ *
++ * Anonymous Shared Memory Subsystem, ashmem
++ *
++ * Copyright (C) 2008 Google, Inc.
++ *
++ * Robert Love <rlove@google.com>
++ */
++
++#define pr_fmt(fmt) "ashmem: " fmt
++
++#include <linux/init.h>
++#include <linux/export.h>
++#include <linux/file.h>
++#include <linux/fs.h>
++#include <linux/falloc.h>
++#include <linux/miscdevice.h>
++#include <linux/security.h>
++#include <linux/mm.h>
++#include <linux/mman.h>
++#include <linux/uaccess.h>
++#include <linux/personality.h>
++#include <linux/bitops.h>
++#include <linux/mutex.h>
++#include <linux/shmem_fs.h>
++#include "ashmem.h"
++
++#define ASHMEM_NAME_PREFIX "dev/ashmem/"
++#define ASHMEM_NAME_PREFIX_LEN (sizeof(ASHMEM_NAME_PREFIX) - 1)
++#define ASHMEM_FULL_NAME_LEN (ASHMEM_NAME_LEN + ASHMEM_NAME_PREFIX_LEN)
++
++/**
++ * struct ashmem_area - The anonymous shared memory area
++ * @name:		The optional name in /proc/pid/maps
++ * @unpinned_list:	The list of all ashmem areas
++ * @file:		The shmem-based backing file
++ * @size:		The size of the mapping, in bytes
++ * @prot_mask:		The allowed protection bits, as vm_flags
++ *
++ * The lifecycle of this structure is from our parent file's open() until
++ * its release(). It is also protected by 'ashmem_mutex'
++ *
++ * Warning: Mappings do NOT pin this structure; It dies on close()
++ */
++struct ashmem_area {
++	char name[ASHMEM_FULL_NAME_LEN];
++	struct list_head unpinned_list;
++	struct file *file;
++	size_t size;
++	unsigned long prot_mask;
++};
++
++/**
++ * struct ashmem_range - A range of unpinned/evictable pages
++ * @lru:	         The entry in the LRU list
++ * @unpinned:	         The entry in its area's unpinned list
++ * @asma:	         The associated anonymous shared memory area.
++ * @pgstart:	         The starting page (inclusive)
++ * @pgend:	         The ending page (inclusive)
++ * @purged:	         The purge status (ASHMEM_NOT or ASHMEM_WAS_PURGED)
++ *
++ * The lifecycle of this structure is from unpin to pin.
++ * It is protected by 'ashmem_mutex'
++ */
++struct ashmem_range {
++	struct list_head lru;
++	struct list_head unpinned;
++	struct ashmem_area *asma;
++	size_t pgstart;
++	size_t pgend;
++	unsigned int purged;
++};
++
++/* LRU list of unpinned pages, protected by ashmem_mutex */
++static LIST_HEAD(ashmem_lru_list);
++
++static atomic_t ashmem_shrink_inflight = ATOMIC_INIT(0);
++static DECLARE_WAIT_QUEUE_HEAD(ashmem_shrink_wait);
++
++/*
++ * long lru_count - The count of pages on our LRU list.
++ *
++ * This is protected by ashmem_mutex.
++ */
++static unsigned long lru_count;
++
++/*
++ * ashmem_mutex - protects the list of and each individual ashmem_area
++ *
++ * Lock Ordering: ashmex_mutex -> i_mutex -> i_alloc_sem
++ */
++static DEFINE_MUTEX(ashmem_mutex);
++
++static struct kmem_cache *ashmem_area_cachep __read_mostly;
++static struct kmem_cache *ashmem_range_cachep __read_mostly;
++
++/*
++ * A separate lockdep class for the backing shmem inodes to resolve the lockdep
++ * warning about the race between kswapd taking fs_reclaim before inode_lock
++ * and write syscall taking inode_lock and then fs_reclaim.
++ * Note that such race is impossible because ashmem does not support write
++ * syscalls operating on the backing shmem.
++ */
++static struct lock_class_key backing_shmem_inode_class;
++
++static inline unsigned long range_size(struct ashmem_range *range)
++{
++	return range->pgend - range->pgstart + 1;
++}
++
++static inline bool range_on_lru(struct ashmem_range *range)
++{
++	return range->purged == ASHMEM_NOT_PURGED;
++}
++
++static inline bool page_range_subsumes_range(struct ashmem_range *range,
++					     size_t start, size_t end)
++{
++	return (range->pgstart >= start) && (range->pgend <= end);
++}
++
++static inline bool page_range_subsumed_by_range(struct ashmem_range *range,
++						size_t start, size_t end)
++{
++	return (range->pgstart <= start) && (range->pgend >= end);
++}
++
++static inline bool page_in_range(struct ashmem_range *range, size_t page)
++{
++	return (range->pgstart <= page) && (range->pgend >= page);
++}
++
++static inline bool page_range_in_range(struct ashmem_range *range,
++				       size_t start, size_t end)
++{
++	return page_in_range(range, start) || page_in_range(range, end) ||
++		page_range_subsumes_range(range, start, end);
++}
++
++static inline bool range_before_page(struct ashmem_range *range,
++				     size_t page)
++{
++	return range->pgend < page;
++}
++
++#define PROT_MASK		(PROT_EXEC | PROT_READ | PROT_WRITE)
++
++/**
++ * lru_add() - Adds a range of memory to the LRU list
++ * @range:     The memory range being added.
++ *
++ * The range is first added to the end (tail) of the LRU list.
++ * After this, the size of the range is added to @lru_count
++ */
++static inline void lru_add(struct ashmem_range *range)
++{
++	list_add_tail(&range->lru, &ashmem_lru_list);
++	lru_count += range_size(range);
++}
++
++/**
++ * lru_del() - Removes a range of memory from the LRU list
++ * @range:     The memory range being removed
++ *
++ * The range is first deleted from the LRU list.
++ * After this, the size of the range is removed from @lru_count
++ */
++static inline void lru_del(struct ashmem_range *range)
++{
++	list_del(&range->lru);
++	lru_count -= range_size(range);
++}
++
++/**
++ * range_alloc() - Allocates and initializes a new ashmem_range structure
++ * @asma:	   The associated ashmem_area
++ * @prev_range:	   The previous ashmem_range in the sorted asma->unpinned list
++ * @purged:	   Initial purge status (ASMEM_NOT_PURGED or ASHMEM_WAS_PURGED)
++ * @start:	   The starting page (inclusive)
++ * @end:	   The ending page (inclusive)
++ * @new_range:	   The placeholder for the new range
++ *
++ * This function is protected by ashmem_mutex.
++ */
++static void range_alloc(struct ashmem_area *asma,
++			struct ashmem_range *prev_range, unsigned int purged,
++			size_t start, size_t end,
++			struct ashmem_range **new_range)
++{
++	struct ashmem_range *range = *new_range;
++
++	*new_range = NULL;
++	range->asma = asma;
++	range->pgstart = start;
++	range->pgend = end;
++	range->purged = purged;
++
++	list_add_tail(&range->unpinned, &prev_range->unpinned);
++
++	if (range_on_lru(range))
++		lru_add(range);
++}
++
++/**
++ * range_del() - Deletes and deallocates an ashmem_range structure
++ * @range:	 The associated ashmem_range that has previously been allocated
++ */
++static void range_del(struct ashmem_range *range)
++{
++	list_del(&range->unpinned);
++	if (range_on_lru(range))
++		lru_del(range);
++	kmem_cache_free(ashmem_range_cachep, range);
++}
++
++/**
++ * range_shrink() - Shrinks an ashmem_range
++ * @range:	    The associated ashmem_range being shrunk
++ * @start:	    The starting byte of the new range
++ * @end:	    The ending byte of the new range
++ *
++ * This does not modify the data inside the existing range in any way - It
++ * simply shrinks the boundaries of the range.
++ *
++ * Theoretically, with a little tweaking, this could eventually be changed
++ * to range_resize, and expand the lru_count if the new range is larger.
++ */
++static inline void range_shrink(struct ashmem_range *range,
++				size_t start, size_t end)
++{
++	size_t pre = range_size(range);
++
++	range->pgstart = start;
++	range->pgend = end;
++
++	if (range_on_lru(range))
++		lru_count -= pre - range_size(range);
++}
++
++/**
++ * ashmem_open() - Opens an Anonymous Shared Memory structure
++ * @inode:	   The backing file's index node(?)
++ * @file:	   The backing file
++ *
++ * Please note that the ashmem_area is not returned by this function - It is
++ * instead written to "file->private_data".
++ *
++ * Return: 0 if successful, or another code if unsuccessful.
++ */
++static int ashmem_open(struct inode *inode, struct file *file)
++{
++	struct ashmem_area *asma;
++	int ret;
++
++	ret = generic_file_open(inode, file);
++	if (ret)
++		return ret;
++
++	asma = kmem_cache_zalloc(ashmem_area_cachep, GFP_KERNEL);
++	if (!asma)
++		return -ENOMEM;
++
++	INIT_LIST_HEAD(&asma->unpinned_list);
++	memcpy(asma->name, ASHMEM_NAME_PREFIX, ASHMEM_NAME_PREFIX_LEN);
++	asma->prot_mask = PROT_MASK;
++	file->private_data = asma;
++
++	return 0;
++}
++
++/**
++ * ashmem_release() - Releases an Anonymous Shared Memory structure
++ * @ignored:	      The backing file's Index Node(?) - It is ignored here.
++ * @file:	      The backing file
++ *
++ * Return: 0 if successful. If it is anything else, go have a coffee and
++ * try again.
++ */
++static int ashmem_release(struct inode *ignored, struct file *file)
++{
++	struct ashmem_area *asma = file->private_data;
++	struct ashmem_range *range, *next;
++
++	mutex_lock(&ashmem_mutex);
++	list_for_each_entry_safe(range, next, &asma->unpinned_list, unpinned)
++		range_del(range);
++	mutex_unlock(&ashmem_mutex);
++
++	if (asma->file)
++		fput(asma->file);
++	kmem_cache_free(ashmem_area_cachep, asma);
++
++	return 0;
++}
++
++static ssize_t ashmem_read_iter(struct kiocb *iocb, struct iov_iter *iter)
++{
++	struct ashmem_area *asma = iocb->ki_filp->private_data;
++	int ret = 0;
++
++	mutex_lock(&ashmem_mutex);
++
++	/* If size is not set, or set to 0, always return EOF. */
++	if (asma->size == 0)
++		goto out_unlock;
++
++	if (!asma->file) {
++		ret = -EBADF;
++		goto out_unlock;
++	}
++
++	/*
++	 * asma and asma->file are used outside the lock here.  We assume
++	 * once asma->file is set it will never be changed, and will not
++	 * be destroyed until all references to the file are dropped and
++	 * ashmem_release is called.
++	 */
++	mutex_unlock(&ashmem_mutex);
++	ret = vfs_iter_read(asma->file, iter, &iocb->ki_pos, 0);
++	mutex_lock(&ashmem_mutex);
++	if (ret > 0)
++		asma->file->f_pos = iocb->ki_pos;
++out_unlock:
++	mutex_unlock(&ashmem_mutex);
++	return ret;
++}
++
++static loff_t ashmem_llseek(struct file *file, loff_t offset, int origin)
++{
++	struct ashmem_area *asma = file->private_data;
++	loff_t ret;
++
++	mutex_lock(&ashmem_mutex);
++
++	if (asma->size == 0) {
++		mutex_unlock(&ashmem_mutex);
++		return -EINVAL;
++	}
++
++	if (!asma->file) {
++		mutex_unlock(&ashmem_mutex);
++		return -EBADF;
++	}
++
++	mutex_unlock(&ashmem_mutex);
++
++	ret = vfs_llseek(asma->file, offset, origin);
++	if (ret < 0)
++		return ret;
++
++	/** Copy f_pos from backing file, since f_ops->llseek() sets it */
++	file->f_pos = asma->file->f_pos;
++	return ret;
++}
++
++static inline vm_flags_t calc_vm_may_flags(unsigned long prot)
++{
++	return _calc_vm_trans(prot, PROT_READ,  VM_MAYREAD) |
++	       _calc_vm_trans(prot, PROT_WRITE, VM_MAYWRITE) |
++	       _calc_vm_trans(prot, PROT_EXEC,  VM_MAYEXEC);
++}
++
++static int ashmem_vmfile_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	/* do not allow to mmap ashmem backing shmem file directly */
++	return -EPERM;
++}
++
++static unsigned long
++ashmem_vmfile_get_unmapped_area(struct file *file, unsigned long addr,
++				unsigned long len, unsigned long pgoff,
++				unsigned long flags)
++{
++	return mm_get_unmapped_area(current->mm, file, addr, len, pgoff, flags);
++}
++
++static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	static struct file_operations vmfile_fops;
++	struct ashmem_area *asma = file->private_data;
++	int ret = 0;
++
++	mutex_lock(&ashmem_mutex);
++
++	/* user needs to SET_SIZE before mapping */
++	if (!asma->size) {
++		ret = -EINVAL;
++		goto out;
++	}
++
++	/* requested mapping size larger than object size */
++	if (vma->vm_end - vma->vm_start > PAGE_ALIGN(asma->size)) {
++		ret = -EINVAL;
++		goto out;
++	}
++
++	/* requested protection bits must match our allowed protection mask */
++	if ((vma->vm_flags & ~calc_vm_prot_bits(asma->prot_mask, 0)) &
++	    calc_vm_prot_bits(PROT_MASK, 0)) {
++		ret = -EPERM;
++		goto out;
++	}
++	vm_flags_clear(vma, calc_vm_may_flags(~asma->prot_mask));
++
++	if (!asma->file) {
++		char *name = ASHMEM_NAME_DEF;
++		struct file *vmfile;
++		struct inode *inode;
++
++		if (asma->name[ASHMEM_NAME_PREFIX_LEN] != '\0')
++			name = asma->name;
++
++		/* ... and allocate the backing shmem file */
++		vmfile = shmem_file_setup(name, asma->size, vma->vm_flags);
++		if (IS_ERR(vmfile)) {
++			ret = PTR_ERR(vmfile);
++			goto out;
++		}
++		vmfile->f_mode |= FMODE_LSEEK;
++		inode = file_inode(vmfile);
++		lockdep_set_class(&inode->i_rwsem, &backing_shmem_inode_class);
++		asma->file = vmfile;
++		/*
++		 * override mmap operation of the vmfile so that it can't be
++		 * remapped which would lead to creation of a new vma with no
++		 * asma permission checks. Have to override get_unmapped_area
++		 * as well to prevent VM_BUG_ON check for f_ops modification.
++		 */
++		if (!vmfile_fops.mmap) {
++			vmfile_fops = *vmfile->f_op;
++			vmfile_fops.mmap = ashmem_vmfile_mmap;
++			vmfile_fops.get_unmapped_area =
++					ashmem_vmfile_get_unmapped_area;
++		}
++		vmfile->f_op = &vmfile_fops;
++	}
++	get_file(asma->file);
++
++	/*
++	 * XXX - Reworked to use shmem_zero_setup() instead of
++	 * shmem_set_file while we're in staging. -jstultz
++	 */
++	if (vma->vm_flags & VM_SHARED) {
++		ret = shmem_zero_setup(vma);
++		if (ret) {
++			fput(asma->file);
++			goto out;
++		}
++	} else {
++		vma_set_anonymous(vma);
++	}
++
++	vma_set_file(vma, asma->file);
++	/* XXX: merge this with the get_file() above if possible */
++	fput(asma->file);
++
++out:
++	mutex_unlock(&ashmem_mutex);
++	return ret;
++}
++
++/*
++ * ashmem_shrink - our cache shrinker, called from mm/vmscan.c
++ *
++ * 'nr_to_scan' is the number of objects to scan for freeing.
++ *
++ * 'gfp_mask' is the mask of the allocation that got us into this mess.
++ *
++ * Return value is the number of objects freed or -1 if we cannot
++ * proceed without risk of deadlock (due to gfp_mask).
++ *
++ * We approximate LRU via least-recently-unpinned, jettisoning unpinned partial
++ * chunks of ashmem regions LRU-wise one-at-a-time until we hit 'nr_to_scan'
++ * pages freed.
++ */
++static unsigned long
++ashmem_shrink_scan(struct shrinker *shrink, struct shrink_control *sc)
++{
++	unsigned long freed = 0;
++
++	/* We might recurse into filesystem code, so bail out if necessary */
++	if (!(sc->gfp_mask & __GFP_FS))
++		return SHRINK_STOP;
++
++	if (!mutex_trylock(&ashmem_mutex))
++		return -1;
++
++	while (!list_empty(&ashmem_lru_list)) {
++		struct ashmem_range *range =
++			list_first_entry(&ashmem_lru_list, typeof(*range), lru);
++		loff_t start = range->pgstart * PAGE_SIZE;
++		loff_t end = (range->pgend + 1) * PAGE_SIZE;
++		struct file *f = range->asma->file;
++
++		get_file(f);
++		atomic_inc(&ashmem_shrink_inflight);
++		range->purged = ASHMEM_WAS_PURGED;
++		lru_del(range);
++
++		freed += range_size(range);
++		mutex_unlock(&ashmem_mutex);
++		f->f_op->fallocate(f,
++				   FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
++				   start, end - start);
++		fput(f);
++		if (atomic_dec_and_test(&ashmem_shrink_inflight))
++			wake_up_all(&ashmem_shrink_wait);
++		if (!mutex_trylock(&ashmem_mutex))
++			goto out;
++		if (--sc->nr_to_scan <= 0)
++			break;
++	}
++	mutex_unlock(&ashmem_mutex);
++out:
++	return freed;
++}
++
++static unsigned long
++ashmem_shrink_count(struct shrinker *shrink, struct shrink_control *sc)
++{
++	/*
++	 * note that lru_count is count of pages on the lru, not a count of
++	 * objects on the list. This means the scan function needs to return the
++	 * number of pages freed, not the number of objects scanned.
++	 */
++	return lru_count;
++}
++
++static struct shrinker *ashmem_shrinker;
++
++static int set_prot_mask(struct ashmem_area *asma, unsigned long prot)
++{
++	int ret = 0;
++
++	mutex_lock(&ashmem_mutex);
++
++	/* the user can only remove, not add, protection bits */
++	if ((asma->prot_mask & prot) != prot) {
++		ret = -EINVAL;
++		goto out;
++	}
++
++	/* does the application expect PROT_READ to imply PROT_EXEC? */
++	if ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))
++		prot |= PROT_EXEC;
++
++	asma->prot_mask = prot;
++
++out:
++	mutex_unlock(&ashmem_mutex);
++	return ret;
++}
++
++static int set_name(struct ashmem_area *asma, void __user *name)
++{
++	int len;
++	int ret = 0;
++	char local_name[ASHMEM_NAME_LEN];
++
++	/*
++	 * Holding the ashmem_mutex while doing a copy_from_user might cause
++	 * an data abort which would try to access mmap_lock. If another
++	 * thread has invoked ashmem_mmap then it will be holding the
++	 * semaphore and will be waiting for ashmem_mutex, there by leading to
++	 * deadlock. We'll release the mutex and take the name to a local
++	 * variable that does not need protection and later copy the local
++	 * variable to the structure member with lock held.
++	 */
++	len = strncpy_from_user(local_name, name, ASHMEM_NAME_LEN);
++	if (len < 0)
++		return len;
++
++	mutex_lock(&ashmem_mutex);
++	/* cannot change an existing mapping's name */
++	if (asma->file)
++		ret = -EINVAL;
++	else
++		strscpy(asma->name + ASHMEM_NAME_PREFIX_LEN, local_name,
++			ASHMEM_NAME_LEN);
++
++	mutex_unlock(&ashmem_mutex);
++	return ret;
++}
++
++static int get_name(struct ashmem_area *asma, void __user *name)
++{
++	int ret = 0;
++	size_t len;
++	/*
++	 * Have a local variable to which we'll copy the content
++	 * from asma with the lock held. Later we can copy this to the user
++	 * space safely without holding any locks. So even if we proceed to
++	 * wait for mmap_lock, it won't lead to deadlock.
++	 */
++	char local_name[ASHMEM_NAME_LEN];
++
++	mutex_lock(&ashmem_mutex);
++	if (asma->name[ASHMEM_NAME_PREFIX_LEN] != '\0') {
++		/*
++		 * Copying only `len', instead of ASHMEM_NAME_LEN, bytes
++		 * prevents us from revealing one user's stack to another.
++		 */
++		len = strlen(asma->name + ASHMEM_NAME_PREFIX_LEN) + 1;
++		memcpy(local_name, asma->name + ASHMEM_NAME_PREFIX_LEN, len);
++	} else {
++		len = sizeof(ASHMEM_NAME_DEF);
++		memcpy(local_name, ASHMEM_NAME_DEF, len);
++	}
++	mutex_unlock(&ashmem_mutex);
++
++	/*
++	 * Now we are just copying from the stack variable to userland
++	 * No lock held
++	 */
++	if (copy_to_user(name, local_name, len))
++		ret = -EFAULT;
++	return ret;
++}
++
++/*
++ * ashmem_pin - pin the given ashmem region, returning whether it was
++ * previously purged (ASHMEM_WAS_PURGED) or not (ASHMEM_NOT_PURGED).
++ *
++ * Caller must hold ashmem_mutex.
++ */
++static int ashmem_pin(struct ashmem_area *asma, size_t pgstart, size_t pgend,
++		      struct ashmem_range **new_range)
++{
++	struct ashmem_range *range, *next;
++	int ret = ASHMEM_NOT_PURGED;
++
++	list_for_each_entry_safe(range, next, &asma->unpinned_list, unpinned) {
++		/* moved past last applicable page; we can short circuit */
++		if (range_before_page(range, pgstart))
++			break;
++
++		/*
++		 * The user can ask us to pin pages that span multiple ranges,
++		 * or to pin pages that aren't even unpinned, so this is messy.
++		 *
++		 * Four cases:
++		 * 1. The requested range subsumes an existing range, so we
++		 *    just remove the entire matching range.
++		 * 2. The requested range overlaps the start of an existing
++		 *    range, so we just update that range.
++		 * 3. The requested range overlaps the end of an existing
++		 *    range, so we just update that range.
++		 * 4. The requested range punches a hole in an existing range,
++		 *    so we have to update one side of the range and then
++		 *    create a new range for the other side.
++		 */
++		if (page_range_in_range(range, pgstart, pgend)) {
++			ret |= range->purged;
++
++			/* Case #1: Easy. Just nuke the whole thing. */
++			if (page_range_subsumes_range(range, pgstart, pgend)) {
++				range_del(range);
++				continue;
++			}
++
++			/* Case #2: We overlap from the start, so adjust it */
++			if (range->pgstart >= pgstart) {
++				range_shrink(range, pgend + 1, range->pgend);
++				continue;
++			}
++
++			/* Case #3: We overlap from the rear, so adjust it */
++			if (range->pgend <= pgend) {
++				range_shrink(range, range->pgstart,
++					     pgstart - 1);
++				continue;
++			}
++
++			/*
++			 * Case #4: We eat a chunk out of the middle. A bit
++			 * more complicated, we allocate a new range for the
++			 * second half and adjust the first chunk's endpoint.
++			 */
++			range_alloc(asma, range, range->purged,
++				    pgend + 1, range->pgend, new_range);
++			range_shrink(range, range->pgstart, pgstart - 1);
++			break;
++		}
++	}
++
++	return ret;
++}
++
++/*
++ * ashmem_unpin - unpin the given range of pages. Returns zero on success.
++ *
++ * Caller must hold ashmem_mutex.
++ */
++static int ashmem_unpin(struct ashmem_area *asma, size_t pgstart, size_t pgend,
++			struct ashmem_range **new_range)
++{
++	struct ashmem_range *range = NULL, *iter, *next;
++	unsigned int purged = ASHMEM_NOT_PURGED;
++
++restart:
++	list_for_each_entry_safe(iter, next, &asma->unpinned_list, unpinned) {
++		/* short circuit: this is our insertion point */
++		if (range_before_page(iter, pgstart)) {
++			range = iter;
++			break;
++		}
++
++		/*
++		 * The user can ask us to unpin pages that are already entirely
++		 * or partially pinned. We handle those two cases here.
++		 */
++		if (page_range_subsumed_by_range(iter, pgstart, pgend))
++			return 0;
++		if (page_range_in_range(iter, pgstart, pgend)) {
++			pgstart = min(iter->pgstart, pgstart);
++			pgend = max(iter->pgend, pgend);
++			purged |= iter->purged;
++			range_del(iter);
++			goto restart;
++		}
++	}
++
++	range = list_prepare_entry(range, &asma->unpinned_list, unpinned);
++	range_alloc(asma, range, purged, pgstart, pgend, new_range);
++	return 0;
++}
++
++/*
++ * ashmem_get_pin_status - Returns ASHMEM_IS_UNPINNED if _any_ pages in the
++ * given interval are unpinned and ASHMEM_IS_PINNED otherwise.
++ *
++ * Caller must hold ashmem_mutex.
++ */
++static int ashmem_get_pin_status(struct ashmem_area *asma, size_t pgstart,
++				 size_t pgend)
++{
++	struct ashmem_range *range;
++	int ret = ASHMEM_IS_PINNED;
++
++	list_for_each_entry(range, &asma->unpinned_list, unpinned) {
++		if (range_before_page(range, pgstart))
++			break;
++		if (page_range_in_range(range, pgstart, pgend)) {
++			ret = ASHMEM_IS_UNPINNED;
++			break;
++		}
++	}
++
++	return ret;
++}
++
++static int ashmem_pin_unpin(struct ashmem_area *asma, unsigned long cmd,
++			    void __user *p)
++{
++	struct ashmem_pin pin;
++	size_t pgstart, pgend;
++	int ret = -EINVAL;
++	struct ashmem_range *range = NULL;
++
++	if (copy_from_user(&pin, p, sizeof(pin)))
++		return -EFAULT;
++
++	if (cmd == ASHMEM_PIN || cmd == ASHMEM_UNPIN) {
++		range = kmem_cache_zalloc(ashmem_range_cachep, GFP_KERNEL);
++		if (!range)
++			return -ENOMEM;
++	}
++
++	mutex_lock(&ashmem_mutex);
++	wait_event(ashmem_shrink_wait, !atomic_read(&ashmem_shrink_inflight));
++
++	if (!asma->file)
++		goto out_unlock;
++
++	/* per custom, you can pass zero for len to mean "everything onward" */
++	if (!pin.len)
++		pin.len = PAGE_ALIGN(asma->size) - pin.offset;
++
++	if ((pin.offset | pin.len) & ~PAGE_MASK)
++		goto out_unlock;
++
++	if (((__u32)-1) - pin.offset < pin.len)
++		goto out_unlock;
++
++	if (PAGE_ALIGN(asma->size) < pin.offset + pin.len)
++		goto out_unlock;
++
++	pgstart = pin.offset / PAGE_SIZE;
++	pgend = pgstart + (pin.len / PAGE_SIZE) - 1;
++
++	switch (cmd) {
++	case ASHMEM_PIN:
++		ret = ashmem_pin(asma, pgstart, pgend, &range);
++		break;
++	case ASHMEM_UNPIN:
++		ret = ashmem_unpin(asma, pgstart, pgend, &range);
++		break;
++	case ASHMEM_GET_PIN_STATUS:
++		ret = ashmem_get_pin_status(asma, pgstart, pgend);
++		break;
++	}
++
++out_unlock:
++	mutex_unlock(&ashmem_mutex);
++	if (range)
++		kmem_cache_free(ashmem_range_cachep, range);
++
++	return ret;
++}
++
++static int get_file_id(struct ashmem_area *asma, unsigned long *ino_ptr)
++{
++	/* Lock around our check to avoid racing with ashmem_mmap(). */
++	mutex_lock(&ashmem_mutex);
++	if (!asma->file) {
++		mutex_unlock(&ashmem_mutex);
++		return -EINVAL;
++	}
++	*ino_ptr = file_inode(asma->file)->i_ino;
++	mutex_unlock(&ashmem_mutex);
++	return 0;
++}
++
++static long ashmem_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct ashmem_area *asma = file->private_data;
++	unsigned long ino;
++	long ret = -ENOTTY;
++
++	switch (cmd) {
++	case ASHMEM_SET_NAME:
++		ret = set_name(asma, (void __user *)arg);
++		break;
++	case ASHMEM_GET_NAME:
++		ret = get_name(asma, (void __user *)arg);
++		break;
++	case ASHMEM_SET_SIZE:
++		ret = -EINVAL;
++		mutex_lock(&ashmem_mutex);
++		if (!asma->file) {
++			ret = 0;
++			asma->size = (size_t)arg;
++		}
++		mutex_unlock(&ashmem_mutex);
++		break;
++	case ASHMEM_GET_SIZE:
++		ret = asma->size;
++		break;
++	case ASHMEM_SET_PROT_MASK:
++		ret = set_prot_mask(asma, arg);
++		break;
++	case ASHMEM_GET_PROT_MASK:
++		ret = asma->prot_mask;
++		break;
++	case ASHMEM_PIN:
++	case ASHMEM_UNPIN:
++	case ASHMEM_GET_PIN_STATUS:
++		ret = ashmem_pin_unpin(asma, cmd, (void __user *)arg);
++		break;
++	case ASHMEM_PURGE_ALL_CACHES:
++		ret = -EPERM;
++		if (capable(CAP_SYS_ADMIN)) {
++			struct shrink_control sc = {
++				.gfp_mask = GFP_KERNEL,
++				.nr_to_scan = LONG_MAX,
++			};
++			ret = ashmem_shrink_count(ashmem_shrinker, &sc);
++			ashmem_shrink_scan(ashmem_shrinker, &sc);
++		}
++		break;
++	case ASHMEM_GET_FILE_ID:
++		ret = get_file_id(asma, &ino);
++		if (ret)
++			break;
++
++		ret = put_user(ino, (unsigned long __user *)arg) ? -EFAULT : 0;
++		break;
++	}
++
++	return ret;
++}
++
++/* support of 32bit userspace on 64bit platforms */
++#ifdef CONFIG_COMPAT
++static long compat_ashmem_ioctl(struct file *file, unsigned int cmd,
++				unsigned long arg)
++{
++	struct ashmem_area *asma = file->private_data;
++	unsigned long ino;
++	long ret;
++
++	switch (cmd) {
++	case COMPAT_ASHMEM_SET_SIZE:
++		cmd = ASHMEM_SET_SIZE;
++		break;
++	case COMPAT_ASHMEM_SET_PROT_MASK:
++		cmd = ASHMEM_SET_PROT_MASK;
++		break;
++	case COMPAT_ASHMEM_GET_FILE_ID:
++		ret = get_file_id(asma, &ino);
++		if (ret)
++			return ret;
++
++		return put_user(ino, (compat_uptr_t __user *)compat_ptr(arg)) ? -EFAULT : 0;
++	}
++	return ashmem_ioctl(file, cmd, arg);
++}
++#endif
++#ifdef CONFIG_PROC_FS
++static void ashmem_show_fdinfo(struct seq_file *m, struct file *file)
++{
++	struct ashmem_area *asma = file->private_data;
++
++	mutex_lock(&ashmem_mutex);
++
++	if (asma->file)
++		seq_printf(m, "inode:\t%ld\n", file_inode(asma->file)->i_ino);
++
++	if (asma->name[ASHMEM_NAME_PREFIX_LEN] != '\0')
++		seq_printf(m, "name:\t%s\n",
++			   asma->name + ASHMEM_NAME_PREFIX_LEN);
++
++	seq_printf(m, "size:\t%zu\n", asma->size);
++
++	mutex_unlock(&ashmem_mutex);
++}
++#endif
++static const struct file_operations ashmem_fops = {
++	.owner = THIS_MODULE,
++	.open = ashmem_open,
++	.release = ashmem_release,
++	.read_iter = ashmem_read_iter,
++	.llseek = ashmem_llseek,
++	.mmap = ashmem_mmap,
++	.unlocked_ioctl = ashmem_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = compat_ashmem_ioctl,
++#endif
++#ifdef CONFIG_PROC_FS
++	.show_fdinfo = ashmem_show_fdinfo,
++#endif
++};
++
++/*
++ * is_ashmem_file - Check if struct file* is associated with ashmem
++ */
++int is_ashmem_file(struct file *file)
++{
++	return file->f_op == &ashmem_fops;
++}
++EXPORT_SYMBOL_GPL(is_ashmem_file);
++
++static struct miscdevice ashmem_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "ashmem",
++	.fops = &ashmem_fops,
++};
++
++static int __init ashmem_init(void)
++{
++	int ret = -ENOMEM;
++
++	ashmem_area_cachep = kmem_cache_create("ashmem_area_cache",
++					       sizeof(struct ashmem_area),
++					       0, 0, NULL);
++	if (!ashmem_area_cachep) {
++		pr_err("failed to create slab cache\n");
++		goto out;
++	}
++
++	ashmem_range_cachep = kmem_cache_create("ashmem_range_cache",
++						sizeof(struct ashmem_range),
++						0, SLAB_RECLAIM_ACCOUNT, NULL);
++	if (!ashmem_range_cachep) {
++		pr_err("failed to create slab cache\n");
++		goto out_free1;
++	}
++
++	ret = misc_register(&ashmem_misc);
++	if (ret) {
++		pr_err("failed to register misc device!\n");
++		goto out_free2;
++	}
++
++	ashmem_shrinker = shrinker_alloc(0, "android-ashmem");
++	if (!ashmem_shrinker) {
++		pr_err("failed to register shrinker!\n");
++		ret = -ENOMEM;
++		goto out_demisc;
++	}
++	ashmem_shrinker->count_objects = ashmem_shrink_count;
++	ashmem_shrinker->scan_objects = ashmem_shrink_scan;
++	ashmem_shrinker->seeks = DEFAULT_SEEKS * 4;
++	shrinker_register(ashmem_shrinker);
++
++	pr_info("initialized\n");
++
++	return 0;
++
++out_demisc:
++	misc_deregister(&ashmem_misc);
++out_free2:
++	kmem_cache_destroy(ashmem_range_cachep);
++out_free1:
++	kmem_cache_destroy(ashmem_area_cachep);
++out:
++	return ret;
++}
++device_initcall(ashmem_init);
+diff --git a/drivers/staging/android/ashmem.h b/drivers/staging/android/ashmem.h
+new file mode 100644
+index 000000000..37f4fca49
+--- /dev/null
++++ b/drivers/staging/android/ashmem.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0 OR Apache-2.0 */
++/*
++ * include/linux/ashmem.h
++ *
++ * Copyright 2008 Google Inc.
++ * Author: Robert Love
++ */
++
++#ifndef _LINUX_ASHMEM_H
++#define _LINUX_ASHMEM_H
++
++#include <linux/limits.h>
++#include <linux/ioctl.h>
++#include <linux/compat.h>
++
++#include "uapi/ashmem.h"
++
++/* support of 32bit userspace on 64bit platforms */
++#ifdef CONFIG_COMPAT
++#define COMPAT_ASHMEM_SET_SIZE		_IOW(__ASHMEMIOC, 3, compat_size_t)
++#define COMPAT_ASHMEM_SET_PROT_MASK	_IOW(__ASHMEMIOC, 5, unsigned int)
++#define COMPAT_ASHMEM_GET_FILE_ID	_IOR(__ASHMEMIOC, 11, compat_uptr_t)
++#endif
++
++int is_ashmem_file(struct file *file);
++
++#endif	/* _LINUX_ASHMEM_H */
+diff --git a/drivers/staging/android/uapi/ashmem.h b/drivers/staging/android/uapi/ashmem.h
+new file mode 100644
+index 000000000..f962a5f38
+--- /dev/null
++++ b/drivers/staging/android/uapi/ashmem.h
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-2.0 OR Apache-2.0 */
++/*
++ * Copyright 2008 Google Inc.
++ * Author: Robert Love
++ */
++
++#ifndef _UAPI_LINUX_ASHMEM_H
++#define _UAPI_LINUX_ASHMEM_H
++
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++#define ASHMEM_NAME_LEN		256
++
++#define ASHMEM_NAME_DEF		"dev/ashmem"
++
++/* Return values from ASHMEM_PIN: Was the mapping purged while unpinned? */
++#define ASHMEM_NOT_PURGED	0
++#define ASHMEM_WAS_PURGED	1
++
++/* Return values from ASHMEM_GET_PIN_STATUS: Is the mapping pinned? */
++#define ASHMEM_IS_UNPINNED	0
++#define ASHMEM_IS_PINNED	1
++
++struct ashmem_pin {
++	__u32 offset;	/* offset into region, in bytes, page-aligned */
++	__u32 len;	/* length forward from offset, in bytes, page-aligned */
++};
++
++#define __ASHMEMIOC		0x77
++
++#define ASHMEM_SET_NAME		_IOW(__ASHMEMIOC, 1, char[ASHMEM_NAME_LEN])
++#define ASHMEM_GET_NAME		_IOR(__ASHMEMIOC, 2, char[ASHMEM_NAME_LEN])
++#define ASHMEM_SET_SIZE		_IOW(__ASHMEMIOC, 3, size_t)
++#define ASHMEM_GET_SIZE		_IO(__ASHMEMIOC, 4)
++#define ASHMEM_SET_PROT_MASK	_IOW(__ASHMEMIOC, 5, unsigned long)
++#define ASHMEM_GET_PROT_MASK	_IO(__ASHMEMIOC, 6)
++#define ASHMEM_PIN		_IOW(__ASHMEMIOC, 7, struct ashmem_pin)
++#define ASHMEM_UNPIN		_IOW(__ASHMEMIOC, 8, struct ashmem_pin)
++#define ASHMEM_GET_PIN_STATUS	_IO(__ASHMEMIOC, 9)
++#define ASHMEM_PURGE_ALL_CACHES	_IO(__ASHMEMIOC, 10)
++#define ASHMEM_GET_FILE_ID		_IOR(__ASHMEMIOC, 11, unsigned long)
++
++#endif	/* _UAPI_LINUX_ASHMEM_H */
+diff --git a/include/linux/netfilter/xt_quota2.h b/include/linux/netfilter/xt_quota2.h
+new file mode 100644
+index 000000000..a3918718c
+--- /dev/null
++++ b/include/linux/netfilter/xt_quota2.h
+@@ -0,0 +1,26 @@
++#ifndef _XT_QUOTA_H
++#define _XT_QUOTA_H
++#include <linux/types.h>
++
++enum xt_quota_flags {
++	XT_QUOTA_INVERT    = 1 << 0,
++	XT_QUOTA_GROW      = 1 << 1,
++	XT_QUOTA_PACKET    = 1 << 2,
++	XT_QUOTA_NO_CHANGE = 1 << 3,
++	XT_QUOTA_MASK      = 0x0F,
++};
++
++struct xt_quota_counter;
++
++struct xt_quota_mtinfo2 {
++	char name[15];
++	u_int8_t flags;
++
++	/* Comparison-invariant */
++	aligned_u64 quota;
++
++	/* Used internally by the kernel */
++	struct xt_quota_counter *master __attribute__((aligned(8)));
++};
++
++#endif /* _XT_QUOTA_H */
+diff --git a/net/netfilter/Kconfig b/net/netfilter/Kconfig
+index 6cdc994fd..2182a09da 100644
+--- a/net/netfilter/Kconfig
++++ b/net/netfilter/Kconfig
+@@ -1531,6 +1531,29 @@ config NETFILTER_XT_MATCH_QUOTA
+ 	  If you want to compile it as a module, say M here and read
+ 	  <file:Documentation/kbuild/modules.rst>.  If unsure, say `N'.
+ 
++config NETFILTER_XT_MATCH_QUOTA2
++	tristate '"quota2" match support'
++	depends on NETFILTER_ADVANCED
++	help
++	  This option adds a `quota2' match, which allows to match on a
++	  byte counter correctly and not per CPU.
++	  It allows naming the quotas.
++	  This is based on http://xtables-addons.git.sourceforge.net
++
++	  If you want to compile it as a module, say M here and read
++	  <file:Documentation/kbuild/modules.txt>.  If unsure, say `N'.
++
++config NETFILTER_XT_MATCH_QUOTA2_LOG
++	bool '"quota2" Netfilter LOG support'
++	depends on NETFILTER_XT_MATCH_QUOTA2
++	default n
++	help
++	  This option allows `quota2' to log ONCE when a quota limit
++	  is passed. It logs via NETLINK using the NETLINK_NFLOG family.
++	  It logs similarly to how ipt_ULOG would without data.
++
++	  If unsure, say `N'.
++
+ config NETFILTER_XT_MATCH_RATEEST
+ 	tristate '"rateest" match support'
+ 	depends on NETFILTER_ADVANCED
+diff --git a/net/netfilter/Makefile b/net/netfilter/Makefile
+index 6bfc250e4..1b6128096 100644
+--- a/net/netfilter/Makefile
++++ b/net/netfilter/Makefile
+@@ -220,6 +220,7 @@ obj-$(CONFIG_NETFILTER_XT_MATCH_PHYSDEV) += xt_physdev.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_PKTTYPE) += xt_pkttype.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_POLICY) += xt_policy.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_QUOTA) += xt_quota.o
++obj-$(CONFIG_NETFILTER_XT_MATCH_QUOTA2) += xt_quota2.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_RATEEST) += xt_rateest.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_REALM) += xt_realm.o
+ obj-$(CONFIG_NETFILTER_XT_MATCH_RECENT) += xt_recent.o
+diff --git a/net/netfilter/xt_quota2.c b/net/netfilter/xt_quota2.c
+new file mode 100644
+index 000000000..a2cbfa401
+--- /dev/null
++++ b/net/netfilter/xt_quota2.c
+@@ -0,0 +1,398 @@
++/*
++ * xt_quota2 - enhanced xt_quota that can count upwards and in packets
++ * as a minimal accounting match.
++ * by Jan Engelhardt <jengelh@medozas.de>, 2008
++ *
++ * Originally based on xt_quota.c:
++ * 	netfilter module to enforce network quotas
++ * 	Sam Johnston <samj@samj.net>
++ *
++ *	This program is free software; you can redistribute it and/or modify
++ *	it under the terms of the GNU General Public License; either
++ *	version 2 of the License, as published by the Free Software Foundation.
++ */
++#include <linux/list.h>
++#include <linux/module.h>
++#include <linux/proc_fs.h>
++#include <linux/skbuff.h>
++#include <linux/spinlock.h>
++#include <asm/atomic.h>
++#include <net/netlink.h>
++
++#include <linux/netfilter/x_tables.h>
++#include <linux/netfilter/xt_quota2.h>
++
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++/* For compatibility, these definitions are copied from the
++ * deprecated header file <linux/netfilter_ipv4/ipt_ULOG.h> */
++#define ULOG_MAC_LEN	80
++#define ULOG_PREFIX_LEN	32
++
++/* Format of the ULOG packets passed through netlink */
++typedef struct ulog_packet_msg {
++	unsigned long mark;
++	long timestamp_sec;
++	long timestamp_usec;
++	unsigned int hook;
++	char indev_name[IFNAMSIZ];
++	char outdev_name[IFNAMSIZ];
++	size_t data_len;
++	char prefix[ULOG_PREFIX_LEN];
++	unsigned char mac_len;
++	unsigned char mac[ULOG_MAC_LEN];
++	unsigned char payload[0];
++} ulog_packet_msg_t;
++#endif
++
++/**
++ * @lock:	lock to protect quota writers from each other
++ */
++struct xt_quota_counter {
++	u_int64_t quota;
++	spinlock_t lock;
++	struct list_head list;
++	atomic_t ref;
++	char name[sizeof(((struct xt_quota_mtinfo2 *)NULL)->name)];
++	struct proc_dir_entry *procfs_entry;
++};
++
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++/* Harald's favorite number +1 :D From ipt_ULOG.C */
++static int qlog_nl_event = 112;
++module_param_named(event_num, qlog_nl_event, uint, S_IRUGO | S_IWUSR);
++MODULE_PARM_DESC(event_num,
++		 "Event number for NETLINK_NFLOG message. 0 disables log."
++		 "111 is what ipt_ULOG uses.");
++static struct sock *nflognl;
++#endif
++
++static LIST_HEAD(counter_list);
++static DEFINE_SPINLOCK(counter_list_lock);
++
++static struct proc_dir_entry *proc_xt_quota;
++static unsigned int quota_list_perms = S_IRUGO | S_IWUSR;
++static kuid_t quota_list_uid = KUIDT_INIT(0);
++static kgid_t quota_list_gid = KGIDT_INIT(0);
++module_param_named(perms, quota_list_perms, uint, S_IRUGO | S_IWUSR);
++
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++static void quota2_log(unsigned int hooknum,
++		       const struct sk_buff *skb,
++		       const struct net_device *in,
++		       const struct net_device *out,
++		       const char *prefix)
++{
++	ulog_packet_msg_t *pm;
++	struct sk_buff *log_skb;
++	size_t size;
++	struct nlmsghdr *nlh;
++
++	if (!qlog_nl_event)
++		return;
++
++	size = NLMSG_SPACE(sizeof(*pm));
++	size = max(size, (size_t)NLMSG_GOODSIZE);
++	log_skb = alloc_skb(size, GFP_ATOMIC);
++	if (!log_skb) {
++		pr_err("xt_quota2: cannot alloc skb for logging\n");
++		return;
++	}
++
++	nlh = nlmsg_put(log_skb, /*pid*/0, /*seq*/0, qlog_nl_event,
++			sizeof(*pm), 0);
++	if (!nlh) {
++		pr_err("xt_quota2: nlmsg_put failed\n");
++		kfree_skb(log_skb);
++		return;
++	}
++	pm = nlmsg_data(nlh);
++	memset(pm, 0, sizeof(*pm));
++	if (skb->tstamp == 0)
++		__net_timestamp((struct sk_buff *)skb);
++	pm->hook = hooknum;
++	if (prefix != NULL)
++		strscpy(pm->prefix, prefix, sizeof(pm->prefix));
++	if (in)
++		strscpy(pm->indev_name, in->name, sizeof(pm->indev_name));
++	if (out)
++		strscpy(pm->outdev_name, out->name, sizeof(pm->outdev_name));
++
++	NETLINK_CB(log_skb).dst_group = 1;
++	pr_debug("throwing 1 packets to netlink group 1\n");
++	netlink_broadcast(nflognl, log_skb, 0, 1, GFP_ATOMIC);
++}
++#else
++static void quota2_log(unsigned int hooknum,
++		       const struct sk_buff *skb,
++		       const struct net_device *in,
++		       const struct net_device *out,
++		       const char *prefix)
++{
++}
++#endif  /* if+else CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG */
++
++static ssize_t quota_proc_read(struct file *file, char __user *buf,
++			   size_t size, loff_t *ppos)
++{
++	struct xt_quota_counter *e = pde_data(file_inode(file));
++	char tmp[24];
++	size_t tmp_size;
++
++	spin_lock_bh(&e->lock);
++	tmp_size = scnprintf(tmp, sizeof(tmp), "%llu\n", e->quota);
++	spin_unlock_bh(&e->lock);
++	return simple_read_from_buffer(buf, size, ppos, tmp, tmp_size);
++}
++
++static ssize_t quota_proc_write(struct file *file, const char __user *input,
++                            size_t size, loff_t *ppos)
++{
++	struct xt_quota_counter *e = pde_data(file_inode(file));
++	char buf[sizeof("18446744073709551616")];
++
++	if (size > sizeof(buf))
++		size = sizeof(buf);
++	if (copy_from_user(buf, input, size) != 0)
++		return -EFAULT;
++	buf[sizeof(buf)-1] = '\0';
++	if (size < sizeof(buf))
++		buf[size] = '\0';
++
++	spin_lock_bh(&e->lock);
++	e->quota = simple_strtoull(buf, NULL, 0);
++	spin_unlock_bh(&e->lock);
++	return size;
++}
++
++static const struct proc_ops q2_counter_fops = {
++	.proc_read	= quota_proc_read,
++	.proc_write	= quota_proc_write,
++	.proc_lseek	= default_llseek,
++};
++
++static struct xt_quota_counter *
++q2_new_counter(const struct xt_quota_mtinfo2 *q, bool anon)
++{
++	struct xt_quota_counter *e;
++	unsigned int size;
++
++	/* Do not need all the procfs things for anonymous counters. */
++	size = anon ? offsetof(typeof(*e), list) : sizeof(*e);
++	e = kmalloc(size, GFP_KERNEL);
++	if (e == NULL)
++		return NULL;
++
++	e->quota = q->quota;
++	spin_lock_init(&e->lock);
++	if (!anon) {
++		INIT_LIST_HEAD(&e->list);
++		atomic_set(&e->ref, 1);
++		strscpy(e->name, q->name, sizeof(e->name));
++	}
++	return e;
++}
++
++/**
++ * q2_get_counter - get ref to counter or create new
++ * @name:	name of counter
++ */
++static struct xt_quota_counter *
++q2_get_counter(const struct xt_quota_mtinfo2 *q)
++{
++	struct proc_dir_entry *p;
++	struct xt_quota_counter *e = NULL;
++	struct xt_quota_counter *new_e;
++
++	if (*q->name == '\0')
++		return q2_new_counter(q, true);
++
++	/* No need to hold a lock while getting a new counter */
++	new_e = q2_new_counter(q, false);
++	if (new_e == NULL)
++		return NULL;
++
++	spin_lock_bh(&counter_list_lock);
++	list_for_each_entry(e, &counter_list, list)
++		if (strcmp(e->name, q->name) == 0) {
++			atomic_inc(&e->ref);
++			spin_unlock_bh(&counter_list_lock);
++			kfree(new_e);
++			pr_debug("xt_quota2: old counter name=%s", e->name);
++			return e;
++		}
++	e = new_e;
++	pr_debug("xt_quota2: new_counter name=%s", e->name);
++	list_add_tail(&e->list, &counter_list);
++	/* The entry having a refcount of 1 is not directly destructible.
++	 * This func has not yet returned the new entry, thus iptables
++	 * has not references for destroying this entry.
++	 * For another rule to try to destroy it, it would 1st need for this
++	 * func* to be re-invoked, acquire a new ref for the same named quota.
++	 * Nobody will access the e->procfs_entry either.
++	 * So release the lock. */
++	spin_unlock_bh(&counter_list_lock);
++
++	/* create_proc_entry() is not spin_lock happy */
++	p = e->procfs_entry = proc_create_data(e->name, quota_list_perms,
++	                      proc_xt_quota, &q2_counter_fops, e);
++
++	if (IS_ERR_OR_NULL(p)) {
++		spin_lock_bh(&counter_list_lock);
++		if (atomic_dec_and_test(&e->ref)) {
++			list_del(&e->list);
++			kfree(e);
++		} else {
++			e->procfs_entry = NULL;
++		}
++		spin_unlock_bh(&counter_list_lock);
++		return NULL;
++	}
++	proc_set_user(p, quota_list_uid, quota_list_gid);
++	return e;
++}
++
++static int quota_mt2_check(const struct xt_mtchk_param *par)
++{
++	struct xt_quota_mtinfo2 *q = par->matchinfo;
++
++	pr_debug("xt_quota2: check() flags=0x%04x", q->flags);
++
++	if (q->flags & ~XT_QUOTA_MASK)
++		return -EINVAL;
++
++	q->name[sizeof(q->name)-1] = '\0';
++	if (*q->name == '.' || strchr(q->name, '/') != NULL) {
++		printk(KERN_ERR "xt_quota.3: illegal name\n");
++		return -EINVAL;
++	}
++
++	q->master = q2_get_counter(q);
++	if (q->master == NULL) {
++		printk(KERN_ERR "xt_quota.3: memory alloc failure\n");
++		return -ENOMEM;
++	}
++
++	return 0;
++}
++
++static void quota_mt2_destroy(const struct xt_mtdtor_param *par)
++{
++	struct xt_quota_mtinfo2 *q = par->matchinfo;
++	struct xt_quota_counter *e = q->master;
++
++	if (*q->name == '\0') {
++		kfree(e);
++		return;
++	}
++
++	spin_lock_bh(&counter_list_lock);
++	if (!atomic_dec_and_test(&e->ref)) {
++		spin_unlock_bh(&counter_list_lock);
++		return;
++	}
++
++	list_del(&e->list);
++	spin_unlock_bh(&counter_list_lock);
++	remove_proc_entry(e->name, proc_xt_quota);
++	kfree(e);
++}
++
++static bool
++quota_mt2(const struct sk_buff *skb, struct xt_action_param *par)
++{
++	struct xt_quota_mtinfo2 *q = (void *)par->matchinfo;
++	struct xt_quota_counter *e = q->master;
++	int charge = (q->flags & XT_QUOTA_PACKET) ? 1 : skb->len;
++	bool no_change = q->flags & XT_QUOTA_NO_CHANGE;
++	bool ret = q->flags & XT_QUOTA_INVERT;
++
++	spin_lock_bh(&e->lock);
++	if (q->flags & XT_QUOTA_GROW) {
++		/*
++		 * While no_change is pointless in "grow" mode, we will
++		 * implement it here simply to have a consistent behavior.
++		 */
++		if (!no_change)
++			e->quota += charge;
++		ret = true; /* note: does not respect inversion (bug??) */
++	} else {
++		if (e->quota > charge) {
++			if (!no_change)
++				e->quota -= charge;
++			ret = !ret;
++		} else if (e->quota) {
++			/* We are transitioning, log that fact. */
++			quota2_log(xt_hooknum(par),
++				   skb,
++				   xt_in(par),
++				   xt_out(par),
++				   q->name);
++			/* we do not allow even small packets from now on */
++			e->quota = 0;
++		}
++	}
++	spin_unlock_bh(&e->lock);
++	return ret;
++}
++
++static struct xt_match quota_mt2_reg[] __read_mostly = {
++	{
++		.name       = "quota2",
++		.revision   = 3,
++		.family     = NFPROTO_IPV4,
++		.checkentry = quota_mt2_check,
++		.match      = quota_mt2,
++		.destroy    = quota_mt2_destroy,
++		.matchsize  = sizeof(struct xt_quota_mtinfo2),
++		.usersize   = offsetof(struct xt_quota_mtinfo2, master),
++		.me         = THIS_MODULE,
++	},
++	{
++		.name       = "quota2",
++		.revision   = 3,
++		.family     = NFPROTO_IPV6,
++		.checkentry = quota_mt2_check,
++		.match      = quota_mt2,
++		.destroy    = quota_mt2_destroy,
++		.matchsize  = sizeof(struct xt_quota_mtinfo2),
++		.usersize   = offsetof(struct xt_quota_mtinfo2, master),
++		.me         = THIS_MODULE,
++	},
++};
++
++static int __init quota_mt2_init(void)
++{
++	int ret;
++	pr_debug("xt_quota2: init()");
++
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++	nflognl = netlink_kernel_create(&init_net, NETLINK_NFLOG, NULL);
++	if (!nflognl)
++		return -ENOMEM;
++#endif
++
++	proc_xt_quota = proc_mkdir("xt_quota", init_net.proc_net);
++	if (proc_xt_quota == NULL)
++		return -EACCES;
++
++	ret = xt_register_matches(quota_mt2_reg, ARRAY_SIZE(quota_mt2_reg));
++	if (ret < 0)
++		remove_proc_entry("xt_quota", init_net.proc_net);
++	pr_debug("xt_quota2: init() %d", ret);
++	return ret;
++}
++
++static void __exit quota_mt2_exit(void)
++{
++	xt_unregister_matches(quota_mt2_reg, ARRAY_SIZE(quota_mt2_reg));
++	remove_proc_entry("xt_quota", init_net.proc_net);
++}
++
++module_init(quota_mt2_init);
++module_exit(quota_mt2_exit);
++MODULE_DESCRIPTION("Xtables: countdown quota match; up counter");
++MODULE_AUTHOR("Sam Johnston <samj@samj.net>");
++MODULE_AUTHOR("Jan Engelhardt <jengelh@medozas.de>");
++MODULE_LICENSE("GPL");
++MODULE_ALIAS("ipt_quota2");
++MODULE_ALIAS("ip6t_quota2");
+-- 
+2.56.1.windows.2
+

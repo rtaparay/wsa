@@ -1,0 +1,20 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Magisk mode (wsa-magisk.sh): Magisk starts where a patched boot image would start it - before
+# zygote. The script does nothing unless WSA-Rust on Windows put Magisk and the flag "enabled"
+# into /data/adb/wsa-magisk.
+
+on post-fs-data
+    mkdir /data/adb/wsa-magisk 0700 root root
+    exec - root root -- /system_ext/bin/wsa-magisk post-fs-data
+
+on nonencrypted
+    exec - root root -- /system_ext/bin/wsa-magisk service
+
+on property:sys.boot_completed=1
+    exec_background - root root -- /system_ext/bin/wsa-magisk boot-complete
+
+on property:init.svc.zygote=restarting
+    exec_background - root root -- /system_ext/bin/wsa-magisk zygote-restart
+
+on property:init.svc.zygote=stopped
+    exec_background - root root -- /system_ext/bin/wsa-magisk zygote-restart

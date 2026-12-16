@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for checks and tests on a workstation (../../../common/rust/README.md): AOSP builds the
+# program with Soong (../Android.bp), without Cargo.
+[package]
+name = "wsa-kernelsu"
+description = "Root for apps through KernelSU-Next, started before zygote"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+# Not part of the repository's root workspace.
+[workspace]
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+wsa-rootmode = { path = "../../../common/rust/wsa-rootmode" }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dev-dependencies]
+wsa-rootmode = { path = "../../../common/rust/wsa-rootmode", features = ["fake"] }
+
+# Close to what Soong does, for the size of the binary.
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "deny"

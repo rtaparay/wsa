@@ -1,0 +1,39 @@
+diff --git a/libs/renderengine/skia/SkiaGLRenderEngine.cpp b/libs/renderengine/skia/SkiaGLRenderEngine.cpp
+index ddae9fc..b41dad8 100644
+--- a/libs/renderengine/skia/SkiaGLRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaGLRenderEngine.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include <EGL/egl.h>
+ #include <EGL/eglext.h>
++#include <android-base/properties.h>
+ #include <android-base/stringprintf.h>
+ #include <common/trace.h>
+ #include <include/gpu/ganesh/GrContextOptions.h>
+@@ -35,8 +36,10 @@
+ 
+ #include <cmath>
+ #include <cstdint>
++#include <cstdio>
+ #include <memory>
+ #include <numeric>
++#include <string>
+ 
+ #include "GLExtensions.h"
+ #include "compat/SkiaGpuContext.h"
+@@ -213,6 +216,15 @@ std::unique_ptr<SkiaGLRenderEngine> SkiaGLRenderEngine::create(
+     ALOGI("vendor    : %s", extensions.getVendor());
+     ALOGI("renderer  : %s", extensions.getRenderer());
+     ALOGI("version   : %s", extensions.getVersion());
++    // WSA-Rust: the OpenGL ES version the host really offers (WSA's D3D11 path 3.0, its Vulkan
++    // path 3.1), for the framework to report instead of the vendor's fixed ro.opengles.version.
++    int glesMajor = 0;
++    int glesMinor = 0;
++    if (sscanf(extensions.getVersion(), "OpenGL ES %d.%d", &glesMajor, &glesMinor) == 2 &&
++        glesMajor >= 2) {
++        android::base::SetProperty("sys.wsa.opengles.version",
++                                   std::to_string((glesMajor << 16) | glesMinor));
++    }
+     ALOGI("extensions: %s", extensions.getExtensions());
+     ALOGI("GL_MAX_TEXTURE_SIZE = %zu", engine->getMaxTextureSize());
+     ALOGI("GL_MAX_VIEWPORT_DIMS = %zu", engine->getMaxViewportDims());

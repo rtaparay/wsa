@@ -1,0 +1,84 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+name: Something doesn't work
+description: WSA-Rust or Android misbehaves - install, update, start, Bluetooth, Windows Hello, root, network, graphics.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        WSA-Next is made by one person on one laptop ([how, and why releases come in batches](https://github.com/wesmar/wsa-next/discussions/44)). Every report gets read, and fixes go out with the next release.
+
+        Only the fields with a star are needed. Fill in what you can and skip what you're not sure about: a short description is better than no report at all.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did and what you got instead. The exact error message or a screenshot helps a lot.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Your PC
+      options:
+        - Windows 11 on x64 (Intel or AMD)
+        - Windows on ARM (Snapdragon X)
+        - Windows 10 (legacy build)
+        - Not sure
+
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where is the problem?
+      description: |
+        WSA-Rust has two parts with their own versions (see [CHANGELOG.md](https://github.com/wesmar/wsa-next/blob/main/CHANGELOG.md)). The **Windows app** is everything outside Android's windows: install and update, WSA-Rust's window and command line, Bluetooth, Windows Hello, NFC, USB, the keymapper. The **Android image** is what happens inside Android. Not sure? Pick that, it's fine.
+      options:
+        - WSA-Rust, the Windows app
+        - Android image (inside Android)
+        - Not sure
+
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `WSA-Rust.exe status`
+      description: |
+        It tells me the WSA-Rust and Android versions, the Windows build and your switches in one go. Run this in PowerShell and paste what it prints:
+        ```
+        & "C:\Program Files\WSA\WSA-Rust.exe" status
+        ```
+        No PowerShell? Then just write the version from **Help › About WSA-Rust**.
+      render: text
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open WSA-Rust
+        2. Click ...
+        3. ...
+
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU and GPU
+      description: Matters for anything with graphics, video or games. Skip it if you don't know.
+      placeholder: e.g. Intel Core Ultra 7 258V, Intel Arc 140V
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        They help the most. Drag the files in here:
+        - **Install or update problem:** in WSA-Rust, **View › Copy log**, then paste it here.
+        - **Background host** for Bluetooth, Windows Hello, root and Stop: `%LOCALAPPDATA%\WSA-Rust\bluetooth.log`. Despite the name it is the host's whole log.
+        - **Android:** paste this into Explorer's address bar:
+          ```
+          %LOCALAPPDATA%\Packages\MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe\LocalState\diagnostics
+          ```
+          Zip the newest `.log` file from `logcat` together with the folders `anr`, `anr_staging`, `tombstones` and `tombstones_staging`, and drag the zip in here. Not the whole `logcat` folder: it keeps every start and grows to hundreds of MB.
+
+        Logs can contain app names and account details. Skim them first if that matters to you.

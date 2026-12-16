@@ -1,0 +1,8 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# The proxy Windows uses, for Android (device/wsa/wsa_x86_64/proxy). It waits on vsock; Android has
+# no global proxy until WSA-Rust.exe connects and Windows uses one. inet: sockets of its own on
+# 127.0.0.1.
+service wsa-proxy /system_ext/bin/wsa-proxy
+    class main
+    user system
+    group system inet

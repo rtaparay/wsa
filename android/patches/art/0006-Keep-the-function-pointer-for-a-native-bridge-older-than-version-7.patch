@@ -1,0 +1,26 @@
+Keep the function pointer for a native bridge older than version 7.
+
+Intel Houdini runs armeabi-v7a code in 32-bit processes. The one in Microsoft's Android 13 vendor
+image implements native bridge version 6, which has no getTrampolineForFunctionPointer: it wraps
+the functions that guest code registers with RegisterNatives itself, as Android 13 expected.
+Android 15 asks the bridge for that trampoline and got a null pointer, so every 32-bit ARM app
+that registers natives aborted with "Check failed: native_method != nullptr" (VLC as soon as its
+media library starts).
+
+diff --git a/runtime/jni/jni_internal.cc b/runtime/jni/jni_internal.cc
+--- a/runtime/jni/jni_internal.cc
++++ b/runtime/jni/jni_internal.cc
+@@ -2980,6 +2980,13 @@ class JNI {
+   static const void* GenerateNativeBridgeTrampoline(const void* fn_ptr, ArtMethod* method)
+       REQUIRES_SHARED(Locks::mutator_lock_) {
+ #if defined(ART_TARGET_ANDROID)
++    // WSA-Rust: a native bridge older than version 7 (Intel Houdini for armeabi-v7a, from
++    // Microsoft's Android 13 vendor image) has no getTrampolineForFunctionPointer. It wraps the
++    // functions that guest code registers itself, as it did for Android 13, so the pointer it
++    // passes is host code already.
++    if (android::NativeBridgeGetVersion() < 7U) {
++      return fn_ptr;
++    }
+     uint32_t shorty_length;
+     const char* shorty = method->GetShorty(&shorty_length);
+     android::JNICallType jni_call_type = method->IsCriticalNative() ?

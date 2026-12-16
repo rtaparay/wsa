@@ -1,0 +1,48 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// The keymapper's touchscreen: WSA-Rust.exe on Windows sends fingers over vsock (port "WSKM") and
+// wsa-touch plays them through a uinput multi-touch device, so games see a real touchscreen.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "wsa-touch",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    system_ext_specific: true,
+    init_rc: ["wsa-touch.rc"],
+    srcs: ["touch.cpp"],
+    shared_libs: ["liblog"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+prebuilt_usr_idc {
+    name: "wsa-next-touch.idc",
+    src: "wsa-next-touch.idc",
+    system_ext_specific: true,
+}
+
+// The same daemon in Rust (device/wsa/common/rust/README.md).
+rust_binary {
+    name: "wsa-touch_rust",
+    stem: "wsa-touch",
+    crate_name: "wsa_touch",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["wsa-touch.rc"],
+}
+
+rust_test_host {
+    name: "wsa-touch_rust_test",
+    crate_name: "wsa_touch_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+}

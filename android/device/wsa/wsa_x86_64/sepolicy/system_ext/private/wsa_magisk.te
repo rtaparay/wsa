@@ -1,0 +1,14 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Magisk mode (device/wsa/wsa_x86_64/magisk): init runs wsa-magisk before zygote; it enters su,
+# the root domain AOSP keeps for debuggable builds (permissive there), unpacks Magisk and starts
+# it. wsa_elevated stores the Magisk APK that WSA-Rust sends from Windows, and the flag.
+
+type wsa_magisk_exec, system_file_type, exec_type, file_type;
+type wsa_magisk_data_file, file_type, data_file_type, core_data_file_type;
+
+userdebug_or_eng(`
+  domain_auto_trans(init, wsa_magisk_exec, su)
+  allow wsa_elevated adb_data_file:dir search;
+  allow wsa_elevated wsa_magisk_data_file:dir create_dir_perms;
+  allow wsa_elevated wsa_magisk_data_file:file create_file_perms;
+')

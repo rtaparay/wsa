@@ -1,0 +1,16 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# Debuggable builds start a shell on the serial console (system/core/rootdir/init.rc), and
+# ActivityManager then posts "Serial console enabled - performance is impacted", which WSA shows
+# as a Windows notification after every start. On WSA nobody sits at that console (adb and the
+# elevator are the ways in), so it is stopped right after init.rc starts it: same trigger,
+# parsed later, so this action runs second.
+on init && property:ro.debuggable=1
+    stop console
+
+# The device's serial number, its own for every installation: WSA-Rust on Windows derives it from
+# a random seed DPAPI keeps for the Windows user and hands it to wsa-elevated (elevate/protocol.h,
+# "WSID"), which keeps it in persist.wsa.serialno. ro.serialno takes it once per start: from the
+# stored value early in the start, or on the very first start as soon as the host hands it over.
+on property:persist.wsa.serialno=*
+    setprop ro.serialno ${persist.wsa.serialno}

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for `cargo check` / `clippy` / `test` on a workstation: AOSP builds this module with Soong
+# (../Android.bp), without Cargo. The versions are the ones of external/rust/android-crates-io in
+# android-15.0.0_r36; AOSP's rustc there is 1.81.0.
+[package]
+name = "wsa-nfc-hal"
+description = "NFC HAL of WSA (Rust port of device/wsa/wsa_x86_64/nfc)"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "wsa-nfc-hal"
+path = "src/main.rs"
+
+[features]
+# src/service.rs, with what only AOSP has: libbinder_rs and the AIDL interface. Soong always sets it.
+platform = []
+
+[dependencies]
+wsa-nci = { path = "../../../../../../crates/wsa-nci" }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+log = { version = "=0.4.22", features = ["std"] }
+wsa-guest = { path = "../../../common/rust/wsa-guest" }
+
+# Not part of the repository's root workspace.
+[workspace]
+
+# Close to what Soong does.
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

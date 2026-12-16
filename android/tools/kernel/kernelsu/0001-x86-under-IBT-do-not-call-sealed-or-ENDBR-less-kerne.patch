@@ -1,0 +1,63 @@
+From b9e97950042adc2d994f370f10ff55b5b09b665e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 14:53:39 +0100
+Subject: [PATCH 1/3] x86: under IBT, do not call sealed or ENDBR-less kernel
+ functions through pointers
+
+With CONFIG_X86_KERNEL_IBT an indirect call must land on ENDBR64. Three
+functions the module calls through kallsyms pointers have none on
+WSA-Rust's Linux 6.18:
+
+* kallsyms_on_each_match_symbol: nothing in the kernel takes its address,
+  so objtool seals it and its ENDBR64 becomes a NOP at boot. insmod died
+  at once with "Missing ENDBR" (#CP).
+* context_struct_compute_av and security_dump_masked_av: static in
+  security/selinux/ss/services.c and compiled without ENDBR64. Calling a
+  static function through a pointer is fragile anyway: the compiler may
+  change its calling convention.
+
+Under IBT, find_kernel_symbol_exact() uses kallsyms_lookup_name(), and
+selinux_hide uses its own context_struct_compute_av() and skips the
+optional audit dump of masked permissions. Nothing changes elsewhere.
+---
+ kernel/feature/selinux_hide.c  | 2 ++
+ kernel/infra/symbol_resolver.c | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 459f99f9..0e88aaa6 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -400,6 +400,7 @@ static int ksu_selinux_hide_enable()
+     }
+     hook_selinux_status_open();
+ 
++#ifndef CONFIG_X86_KERNEL_IBT
+     security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
+     if (!security_dump_masked_av_fn) {
+         pr_warn("security_dump_masked_av not found!\n");
+@@ -408,6 +409,7 @@ static int ksu_selinux_hide_enable()
+     if (!context_struct_compute_av_fn) {
+         pr_warn("context_struct_compute_av not found!\n");
+     }
++#endif
+ 
+     context_write = &selinux_write_op[SEL_CONTEXT];
+     pr_info("selinux_hide: context_write: 0x%lx [%pSb]\n", (unsigned long)*context_write, *context_write);
+diff --git a/kernel/infra/symbol_resolver.c b/kernel/infra/symbol_resolver.c
+index f9576695..5e8b69e9 100644
+--- a/kernel/infra/symbol_resolver.c
++++ b/kernel/infra/symbol_resolver.c
+@@ -32,7 +32,7 @@ static int (*kallsyms_on_each_symbol_fn)(int (*fn)(void *, const char *, struct
+                                          void *data) = NULL;
+ #endif
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0) && !defined(CONFIG_X86_KERNEL_IBT)
+ #define HAVE_ON_EACH_MATCH_SYMBOL 1
+ #else
+ #define HAVE_ON_EACH_MATCH_SYMBOL 0
+-- 
+2.53.0
+

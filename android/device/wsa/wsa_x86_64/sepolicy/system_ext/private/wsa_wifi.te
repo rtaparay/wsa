@@ -1,0 +1,18 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# The Windows host's Wi-Fi (device/wsa/wsa_x86_64/wifi): wsa-wifi takes the connection and the scans
+# WSA-Rust.exe reads from Windows over vsock (port "WSWF", the Windows host only). The connection goes
+# to sys.wsa.wifi.*, the scans to the Wi-Fi service in system_server over /dev/socket/wsa_wifi.
+# Nothing else: no binder, no files.
+type wsa_wifi, domain, coredomain;
+type wsa_wifi_exec, system_file_type, exec_type, file_type;
+type wsa_wifi_socket, file_type, coredomain_socket;
+init_daemon_domain(wsa_wifi)
+
+allow wsa_wifi self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };
+allow wsa_wifi self:unix_stream_socket { accept listen read write getattr getopt shutdown };
+unix_socket_connect(system_server, wsa_wifi, wsa_wifi)
+
+system_internal_prop(wsa_wifi_prop)
+set_prop(wsa_wifi, wsa_wifi_prop)
+get_prop(system_server, wsa_wifi_prop)

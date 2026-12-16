@@ -1,0 +1,41 @@
+Wi-Fi host scan: no timestamps before boot, and the shell lists it.
+
+Access points Windows heard before Android started got a timestamp before boot (negative);
+they now count as seen at Android's start. "cmd wifi list-scan-results" read the driver's list
+only and showed nothing while WSA-Rust bridges the host's Wi-Fi; it now lists the host's scan
+the way apps get it.
+
+diff --git a/service/java/com/android/server/wifi/WifiShellCommand.java b/service/java/com/android/server/wifi/WifiShellCommand.java
+index fe23f18..1591846 100644
+--- a/service/java/com/android/server/wifi/WifiShellCommand.java
++++ b/service/java/com/android/server/wifi/WifiShellCommand.java
+@@ -1022,6 +1022,13 @@ public class WifiShellCommand extends BasicShellCommandHandler {
+                 case "list-scan-results":
+                     List<ScanResult> scanResults =
+                             mScanRequestProxy.getScanResults();
++                    // WSA-Rust: the host's scan (WsaWifiBridge), the way apps get it.
++                    if (WsaWifiBridge.isActive() && mActiveModeWarden.getWifiState()
++                            != WifiManager.WIFI_STATE_ENABLED) {
++                        final ParceledListSlice<ScanResult> hostScan =
++                                mWifiService.getScanResults(SHELL_PACKAGE_NAME, null);
++                        if (hostScan != null) scanResults = hostScan.getList();
++                    }
+                     if (scanResults.isEmpty()) {
+                         pw.println("No scan results");
+                     } else {
+diff --git a/service/java/com/android/server/wifi/WsaWifiBridge.java b/service/java/com/android/server/wifi/WsaWifiBridge.java
+index 8ad6d5e..e4d8fa8 100644
+--- a/service/java/com/android/server/wifi/WsaWifiBridge.java
++++ b/service/java/com/android/server/wifi/WsaWifiBridge.java
+@@ -166,8 +166,10 @@ final class WsaWifiBridge {
+             if (ssidLength > ssid.length || ieLength > records.remaining()) break;
+             final byte[] ieBytes = new byte[ieLength];
+             records.get(ieBytes);
++            // Seen before Android started: at its start, not before it.
++            final long seenMicros = Math.max(0, nowMicros - ageMs * 1000);
+             final ScanResult result = toScanResult(Arrays.copyOf(ssid, ssidLength), bssidBytes,
+-                    rssi, frequency, nowMicros - ageMs * 1000, capability, ieBytes);
++                    rssi, frequency, seenMicros, capability, ieBytes);
+             if (result != null) results.add(result);
+         }
+         return results;

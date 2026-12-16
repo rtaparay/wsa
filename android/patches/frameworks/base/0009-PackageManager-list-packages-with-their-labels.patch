@@ -1,0 +1,53 @@
+diff --git a/services/core/java/com/android/server/pm/PackageManagerShellCommand.java b/services/core/java/com/android/server/pm/PackageManagerShellCommand.java
+index aa235c2..ca81136 100644
+--- a/services/core/java/com/android/server/pm/PackageManagerShellCommand.java
++++ b/services/core/java/com/android/server/pm/PackageManagerShellCommand.java
+@@ -966,6 +966,7 @@ class PackageManagerShellCommand extends ShellCommand {
+         boolean listQuarantinedOnly = false;
+         boolean listApexOnly = false;
+         boolean showStopped = false;
++        boolean showLabel = false;  // WSA-Rust
+         int uid = -1;
+         int defaultUserId = UserHandle.USER_ALL;
+         try {
+@@ -1029,6 +1030,9 @@ class PackageManagerShellCommand extends ShellCommand {
+                     case "--show-stopped":
+                         showStopped = true;
+                         break;
++                    case "--show-label":  // WSA-Rust: the apps panel on Windows shows the names
++                        showLabel = true;
++                        break;
+                     default:
+                         pw.println("Error: Unknown option: " + opt);
+                         return -1;
+@@ -1141,6 +1145,13 @@ class PackageManagerShellCommand extends ShellCommand {
+                     stringBuilder.append("  installer=");
+                     stringBuilder.append(mInterface.getInstallerPackageName(info.packageName));
+                 }
++                if (showLabel && !isApex && info.applicationInfo != null) {
++                    // WSA-Rust: in the device's language, on one line; last, as it may have spaces.
++                    final CharSequence label = mContext.getPackageManager()
++                            .getApplicationLabel(info.applicationInfo);
++                    stringBuilder.append(" label:");
++                    stringBuilder.append(label.toString().replaceAll("\\s+", " ").trim());
++                }
+                 List<String> uids = out.computeIfAbsent(
+                         stringBuilder.toString(), k -> new ArrayList<>()
+                 );
+@@ -4683,7 +4694,7 @@ class PackageManagerShellCommand extends ShellCommand {
+         pw.println("      -v: shows the location of the library in the device's filesystem");
+         pw.println("");
+         pw.println("  list packages [-f] [-d] [-e] [-s] [-q] [-3] [-i] [-l] [-u] [-U] ");
+-        pw.println("      [--show-versioncode] [--apex-only] [--factory-only]");
++        pw.println("      [--show-versioncode] [--show-label] [--apex-only] [--factory-only]");
+         pw.println("      [--uid UID] [--user USER_ID] [FILTER]");
+         pw.println("    Prints all packages; optionally only those whose name contains");
+         pw.println("    the text in FILTER.  Options are:");
+@@ -4701,6 +4712,7 @@ class PackageManagerShellCommand extends ShellCommand {
+         pw.println("      -U: also show the package UID");
+         pw.println("      -u: also include uninstalled packages");
+         pw.println("      --show-versioncode: also show the version code");
++        pw.println("      --show-label: also show the app's label (last on the line)");
+         pw.println("      --apex-only: only show APEX packages");
+         pw.println("      --factory-only: only show system packages excluding updates");
+         pw.println("      --uid UID: filter to only show packages with the given UID");

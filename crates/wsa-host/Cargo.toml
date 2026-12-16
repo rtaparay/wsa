@@ -1,0 +1,52 @@
+[package]
+name = "wsa-host"
+description = "The background host: bridge lifecycle, single instance and stop events, logon task, tray, update notices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# Hooks (HostControl), update check, launching and stopping Android, WSA's settings, the app's identity.
+wsa-core = { path = "../wsa-core" }
+# The bridges of wave 3 that `bridges::standard` lists, registration state, adb's "forget".
+wsa-bridges = { path = "../wsa-bridges" }
+# StopToken / StopSource, WSA's VM.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# IDS_* ids and the catalog of the icon's texts.
+wsa-lang = { path = "../wsa-lang" }
+# Errors, settings, signature check, COM apartments, handles, the browser.
+wsa-win = { path = "../wsa-win" }
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authentication_Identity",
+  "Win32_System_LibraryLoader",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# Task Scheduler COM (the logon task).
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_TaskScheduler",
+  "Win32_System_Variant",
+] }
+windows-core = { workspace = true }
+
+[lints]
+workspace = true

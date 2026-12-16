@@ -1,0 +1,16 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+name: Something else, or not sure
+description: Doesn't fit the two above? Just describe it in your own words.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No need to know the technical side. Tell me what you see, and I'll ask if something is missing.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What's going on?
+      description: A screenshot is welcome. You can drag it in here.
+    validations:
+      required: true

@@ -1,0 +1,215 @@
+diff --git a/android/app/jni/com_android_bluetooth_a2dp.cpp b/android/app/jni/com_android_bluetooth_a2dp.cpp
+index 2d6e255..810ce09 100644
+--- a/android/app/jni/com_android_bluetooth_a2dp.cpp
++++ b/android/app/jni/com_android_bluetooth_a2dp.cpp
+@@ -20,12 +20,14 @@
+ #include <jni.h>
+ #include <nativehelper/JNIHelp.h>
+ #include <nativehelper/scoped_local_ref.h>
++#include <sys/system_properties.h>
+ 
+ #include <cerrno>
+ #include <cstdint>
+ #include <cstring>
+ #include <mutex>
+ #include <shared_mutex>
++#include <string>
+ #include <vector>
+ 
+ #include "btif/include/btif_av.h"
+@@ -452,6 +454,34 @@ static jboolean setCodecConfigPreferenceNative(JNIEnv* env, jobject object, jbyt
+   return (status == BT_STATUS_SUCCESS) ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++// WSA-Rust (#12): blocks until the system property changes from the given serial and returns
++// the new one. A property not set yet is waited for through the serial of the whole property
++// area, which every change moves. Java has no way to wait for a property; this one is set by
++// WSA-Rust's Bluetooth HAL (sys.wsa.bluetooth.connected).
++static jint wsaWaitPropertyNative(JNIEnv* env, jclass /* clazz */, jstring name, jint serial) {
++  const char* utf = env->GetStringUTFChars(name, nullptr);
++  if (utf == nullptr) {
++    return serial;
++  }
++  const std::string property(utf);
++  env->ReleaseStringUTFChars(name, utf);
++
++  const prop_info* info = __system_property_find(property.c_str());
++  while (info == nullptr) {
++    const uint32_t area = __system_property_area_serial();
++    info = __system_property_find(property.c_str());
++    if (info != nullptr) {
++      break;
++    }
++    uint32_t changed = 0;
++    __system_property_wait(nullptr, area, &changed, nullptr);
++    info = __system_property_find(property.c_str());
++  }
++  uint32_t next = static_cast<uint32_t>(serial);
++  __system_property_wait(info, static_cast<uint32_t>(serial), &next, nullptr);
++  return static_cast<jint>(next);
++}
++
+ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
+   const JNINativeMethod methods[] = {
+           {"initNative",
+@@ -467,6 +497,7 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
+           {"setActiveDeviceNative", "([B)Z", (void*)setActiveDeviceNative},
+           {"setCodecConfigPreferenceNative", "([B[Landroid/bluetooth/BluetoothCodecConfig;)Z",
+            (void*)setCodecConfigPreferenceNative},
++          {"wsaWaitPropertyNative", "(Ljava/lang/String;I)I", (void*)wsaWaitPropertyNative},
+   };
+   const int result =
+           REGISTER_NATIVE_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeInterface", methods);
+diff --git a/android/app/src/com/android/bluetooth/a2dp/A2dpNativeInterface.java b/android/app/src/com/android/bluetooth/a2dp/A2dpNativeInterface.java
+index 2de9f0d..895e878 100644
+--- a/android/app/src/com/android/bluetooth/a2dp/A2dpNativeInterface.java
++++ b/android/app/src/com/android/bluetooth/a2dp/A2dpNativeInterface.java
+@@ -257,4 +257,10 @@ public class A2dpNativeInterface {
+ 
+     private native boolean setCodecConfigPreferenceNative(
+             byte[] address, BluetoothCodecConfig[] codecConfigArray);
++
++    /**
++     * WSA-Rust (#12): blocks until the system property {@code name} changes from {@code serial}
++     * (0 at first) and returns its new serial.
++     */
++    static native int wsaWaitPropertyNative(String name, int serial);
+ }
+diff --git a/android/app/src/com/android/bluetooth/a2dp/A2dpService.java b/android/app/src/com/android/bluetooth/a2dp/A2dpService.java
+index f0a1c7b..2ceceb2 100644
+--- a/android/app/src/com/android/bluetooth/a2dp/A2dpService.java
++++ b/android/app/src/com/android/bluetooth/a2dp/A2dpService.java
+@@ -158,6 +158,10 @@ public class A2dpService extends ProfileService {
+         mAudioManager.registerAudioDeviceCallback(mAudioManagerAudioDeviceCallback, mHandler);
+ 
+         setA2dpService(this);
++
++        // WSA-Rust (#12): headphones Windows already has connected, then every change.
++        wsaWatch();
++        mHandler.post(this::wsaAnnounce);
+     }
+ 
+     public static boolean isEnabled() {
+@@ -181,6 +185,9 @@ public class A2dpService extends ProfileService {
+             return;
+         }
+ 
++        // WSA-Rust (#12): headphones connected in Windows are no longer announced as connected
++        wsaAnnounceStop();
++
+         // Step 9: Clear active device and stop playing audio
+         removeActiveDevice(true);
+ 
+@@ -345,6 +352,103 @@ public class A2dpService extends ProfileService {
+         return device != null && wsaConnectedInWindows().contains(device);
+     }
+ 
++    // Apps that keep their own list of connected headphones learn about changes from
++    // ACTION_CONNECTION_STATE_CHANGED (Sennheiser Smart Control does, through a manifest
++    // receiver), so devices that Windows connects or drops are announced like a state machine
++    // would announce them. Only the broadcast: none of the stack's own handling
++    // (handleConnectionStateChanged) runs, so the active device and audio routing stay as they are.
++    // One thread per process waits on the property; it outlives a service that stops and hands
++    // each change to the service running then.
++    private static final Object sWsaWatchLock = new Object();
++    private static Thread sWsaWatch;
++
++    @GuardedBy("mWsaAnnounced")
++    private final List<BluetoothDevice> mWsaAnnounced = new ArrayList<>();
++
++    private static synchronized A2dpService wsaRunningService() {
++        return sA2dpService;
++    }
++
++    private static void wsaWatch() {
++        synchronized (sWsaWatchLock) {
++            if (sWsaWatch != null) {
++                return;
++            }
++            sWsaWatch =
++                    new Thread(
++                            () -> {
++                                int serial = 0;
++                                while (true) {
++                                    serial =
++                                            A2dpNativeInterface.wsaWaitPropertyNative(
++                                                    WSA_CONNECTED_PROPERTY, serial);
++                                    final A2dpService service = wsaRunningService();
++                                    if (service != null) {
++                                        service.mHandler.post(service::wsaAnnounce);
++                                    }
++                                }
++                            },
++                            "A2dpService.WsaPresence");
++            sWsaWatch.setDaemon(true);
++            sWsaWatch.start();
++        }
++    }
++
++    private void wsaAnnounce() {
++        if (!isAvailable()) {
++            return;
++        }
++        final List<BluetoothDevice> now = wsaConnectedInWindows();
++        synchronized (mWsaAnnounced) {
++            for (BluetoothDevice device : now) {
++                if (!mWsaAnnounced.contains(device) && !wsaHasStateMachineConnection(device)) {
++                    mWsaAnnounced.add(device);
++                    wsaBroadcast(device, STATE_CONNECTED, BluetoothProfile.STATE_DISCONNECTED);
++                }
++            }
++            for (BluetoothDevice device : new ArrayList<>(mWsaAnnounced)) {
++                if (!now.contains(device)) {
++                    mWsaAnnounced.remove(device);
++                    wsaBroadcast(device, BluetoothProfile.STATE_DISCONNECTED, STATE_CONNECTED);
++                }
++            }
++        }
++    }
++
++    // When the service stops, devices it announced are gone for apps, as with its state machines.
++    private void wsaAnnounceStop() {
++        synchronized (mWsaAnnounced) {
++            for (BluetoothDevice device : mWsaAnnounced) {
++                wsaBroadcast(device, BluetoothProfile.STATE_DISCONNECTED, STATE_CONNECTED);
++            }
++            mWsaAnnounced.clear();
++        }
++    }
++
++    private boolean wsaHasStateMachineConnection(BluetoothDevice device) {
++        synchronized (mStateMachines) {
++            final A2dpStateMachine sm = mStateMachines.get(device);
++            return sm != null && sm.getConnectionState() != BluetoothProfile.STATE_DISCONNECTED;
++        }
++    }
++
++    private void wsaBroadcast(BluetoothDevice device, int newState, int prevState) {
++        Log.i(
++                TAG,
++                "WSA-Rust: "
++                        + device
++                        + (newState == STATE_CONNECTED ? " connected" : " disconnected")
++                        + " in Windows");
++        Intent intent = new Intent(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
++        intent.putExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, prevState);
++        intent.putExtra(BluetoothProfile.EXTRA_STATE, newState);
++        intent.putExtra(BluetoothDevice.EXTRA_DEVICE, device);
++        intent.addFlags(
++                Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT
++                        | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
++        sendBroadcast(intent, BLUETOOTH_CONNECT, Utils.getTempBroadcastOptions().toBundle());
++    }
++
+     /**
+      * Check whether can connect to a peer device. The check considers the maximum number of
+      * connected peers.
+@@ -1193,6 +1297,8 @@ public class A2dpService extends ProfileService {
+ 
+     public void handleBondStateChanged(BluetoothDevice device, int fromState, int toState) {
+         mHandler.post(() -> bondStateChanged(device, toState));
++        // WSA-Rust (#12): a device Windows has connected counts once it is bonded here.
++        mHandler.post(this::wsaAnnounce);
+     }
+ 
+     /**

@@ -1,0 +1,31 @@
+[package]
+name = "wsa-net"
+description = "WinHTTP downloader: resumable range requests, retries, IPv6 to IPv4 and HTTP/2 to HTTP/1.1 fallbacks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The cancellation type (StopToken): a stop request closes a blocked WinHTTP request at once.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# ErrorText: system, WinHTTP and WMI error messages.
+wsa-win = { path = "../wsa-win" }
+# IDS_* string ids and the English texts of the errors and log lines (Text::Get in the C++).
+wsa-lang = { path = "../wsa-lang" }
+# SHA-256 of every download (same version as wsa-unpack; the C++ used Windows CNG).
+sha2 = "0.11.3"
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinHttp",
+  "Win32_Networking_WinSock",
+  "Win32_Storage_FileSystem",
+] }
+
+[lints]
+workspace = true

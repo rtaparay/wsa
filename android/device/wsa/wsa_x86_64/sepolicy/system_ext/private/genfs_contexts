@@ -1,0 +1,3 @@
+# The importer never writes detach: VHCI removes the device on stream shutdown.
+genfscon sysfs /devices/platform/vhci_hcd.0/attach u:object_r:sysfs_wsa_usb_attach:s0
+genfscon sysfs /devices/platform/vhci_hcd.0/status u:object_r:sysfs_wsa_usb_status:s0

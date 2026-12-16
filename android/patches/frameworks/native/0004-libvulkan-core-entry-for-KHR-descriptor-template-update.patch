@@ -1,0 +1,44 @@
+diff --git a/vulkan/libvulkan/driver.cpp b/vulkan/libvulkan/driver.cpp
+--- a/vulkan/libvulkan/driver.cpp
++++ b/vulkan/libvulkan/driver.cpp
+@@ -927,7 +927,26 @@
+     return kDefaultAllocCallbacks;
+ }
+ 
++// WSA: the gfxstream guest driver of Windows Subsystem for Android sends
++// vkUpdateDescriptorSetWithTemplateKHR straight to the host, past the bookkeeping its batched
++// descriptor updates depend on. The host then never creates the descriptor set, and every draw
++// that binds it reads no textures and no uniforms: Unity games show a black screen with sound.
++// VK_KHR_descriptor_update_template was promoted to Vulkan 1.1 unchanged, and the driver handles
++// the core command correctly, so the KHR name gets the core command whenever the driver has it.
++static bool IsKhrDescriptorTemplateUpdate(const char* pName) {
++    return pName && strcmp(pName, "vkUpdateDescriptorSetWithTemplateKHR") == 0;
++}
++
++constexpr char kCoreDescriptorTemplateUpdate[] = "vkUpdateDescriptorSetWithTemplate";
++
+ PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance, const char* pName) {
++    if (instance && IsKhrDescriptorTemplateUpdate(pName)) {
++        PFN_vkVoidFunction core =
++            Hal::Device().GetInstanceProcAddr(instance, kCoreDescriptorTemplateUpdate);
++        if (core)
++            return core;
++    }
++
+     const ProcHook* hook = GetProcHook(pName);
+     if (!hook)
+         return Hal::Device().GetInstanceProcAddr(instance, pName);
+@@ -976,6 +995,13 @@
+ }
+ 
+ PFN_vkVoidFunction GetDeviceProcAddr(VkDevice device, const char* pName) {
++    if (IsKhrDescriptorTemplateUpdate(pName)) {
++        PFN_vkVoidFunction core =
++            GetData(device).driver.GetDeviceProcAddr(device, kCoreDescriptorTemplateUpdate);
++        if (core)
++            return core;
++    }
++
+     const ProcHook* hook = GetProcHook(pName);
+     PFN_vkVoidFunction drv_func = GetData(device).driver.GetDeviceProcAddr(device, pName);
+ 

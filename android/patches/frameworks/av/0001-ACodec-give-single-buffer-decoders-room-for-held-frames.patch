@@ -1,0 +1,49 @@
+diff --git a/media/libstagefright/ACodec.cpp b/media/libstagefright/ACodec.cpp
+index e06efac..8ff7d92 100644
+--- a/media/libstagefright/ACodec.cpp
++++ b/media/libstagefright/ACodec.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include <android_media_codec.h>
+ 
++#include <algorithm>
+ #include <inttypes.h>
+ #include <utils/Trace.h>
+ 
+@@ -1215,9 +1216,22 @@ status_t ACodec::configureOutputBuffersFromNativeWindow(
+     // 2. try to allocate two (2) additional buffers to reduce starvation from
+     //    the consumer
+     //    plus an extra buffer to account for incorrect minUndequeuedBufs
++    //
++    // WSA-Rust: the buffers beyond the consumer's are the ones the component and the app share, so
++    // nBufferCountMin is also all an app may hold before the component runs dry. Decoders that keep
++    // their reference frames elsewhere ask for a single one (Microsoft's Latte decoders, which
++    // decode on the Windows host): an app that keeps a few decoded frames before it renders them
++    // (Chrome, for its video renderer) then gets one frame and waits forever. Such a decoder gets
++    // kMinSharedOutputBuffers; if it refuses that many, it gets what it asks for, as before.
++    constexpr OMX_U32 kMinSharedOutputBuffers = 8;
++    OMX_U32 sharedBuffers = std::max<OMX_U32>(def.nBufferCountMin, kMinSharedOutputBuffers);
++    if (sharedBuffers != def.nBufferCountMin) {
++        ALOGI("[%s] asks for %u output buffer(s); gives it %u so that apps can hold decoded frames",
++                mComponentName.c_str(), def.nBufferCountMin, sharedBuffers);
++    }
+     for (OMX_U32 extraBuffers = 2 + 1; /* condition inside loop */; extraBuffers--) {
+         OMX_U32 newBufferCount =
+-            def.nBufferCountMin + *minUndequeuedBuffers + extraBuffers;
++            sharedBuffers + *minUndequeuedBuffers + extraBuffers;
+         def.nBufferCountActual = newBufferCount;
+         err = mOMXNode->setParameter(
+                 OMX_IndexParamPortDefinition, &def, sizeof(def));
+@@ -1231,7 +1245,11 @@ status_t ACodec::configureOutputBuffersFromNativeWindow(
+                 mComponentName.c_str(), newBufferCount, err);
+         /* exit condition */
+         if (extraBuffers == 0) {
+-            return err;
++            if (sharedBuffers == def.nBufferCountMin) {
++                return err;
++            }
++            sharedBuffers = def.nBufferCountMin;
++            extraBuffers = 2 + 1 + 1;  // the loop steps it back to 2 + 1
+         }
+     }
+ 

@@ -1,0 +1,73 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Bluetooth for WSA: an HCI HAL whose controller is the Bluetooth bridge on the Windows host
+// (the PC's own adapter through WinRT), reached over a Hyper-V socket. The HAL publishes whether
+// the bridge runs (sys.wsa.bluetooth.bridge); without it Android offers no Bluetooth.
+//
+// It lives in system_ext with a framework manifest fragment: the WSA vendor partition is
+// reused unchanged. The Bluetooth stack prefers this AIDL HAL over the vendor's HIDL simulator
+// (android.hardware.bluetooth@1.1-service.sim), which stays installed but unused.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "android.hardware.bluetooth-service.wsa",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    relative_install_path: "hw",
+    system_ext_specific: true,
+    init_rc: ["android.hardware.bluetooth-service.wsa.rc"],
+    vintf_fragments: ["android.hardware.bluetooth-service.wsa.xml"],
+    srcs: [
+        "BluetoothHci.cpp",
+        "service.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libcutils",
+        "libhidlbase",
+        "liblog",
+        "libutils",
+    ],
+    // Static: generic_system.mk allows no new libraries in /system, and the Bluetooth APEX
+    // carries its own copy of the interface library.
+    static_libs: [
+        "android.hardware.bluetooth-V1-ndk",
+        "android.hardware.bluetooth.hci",
+    ],
+}
+
+// The same HAL in Rust (device/wsa/common/rust/README.md).
+rust_binary {
+    name: "android.hardware.bluetooth-service.wsa_rust",
+    stem: "android.hardware.bluetooth-service.wsa",
+    relative_install_path: "hw",
+    crate_name: "wsa_bluetooth_hal",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["android.hardware.bluetooth-service.wsa.rc"],
+    vintf_fragments: ["android.hardware.bluetooth-service.wsa.xml"],
+    features: ["platform"],
+    rustlibs: [
+        "android.hardware.bluetooth-V1-rust",
+        "libbinder_rs",
+    ],
+}
+
+// Without binder: the HAL's logic over sockets of the build machine.
+rust_test_host {
+    name: "android.hardware.bluetooth-service.wsa_rust_test",
+    crate_name: "wsa_bluetooth_hal_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+}

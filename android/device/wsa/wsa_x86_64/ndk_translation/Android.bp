@@ -1,0 +1,54 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Source-built Berberis proxy for libwebviewchromium_plat_support.so, replacing the stock
+// DoBadTrampoline-only stub from vendor/ndk_translation so bundled arm64 WebViews can
+// initialize via JNI_OnLoad and invoke AwDrawFnFunctionTable callbacks.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_library_shared {
+    name: "libndk_translation_proxy_libwebviewchromium_plat_support",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    compile_multilib: "64",
+    stl: "none",
+    header_libs: ["jni_headers"],
+    srcs: ["proxy_plat_support.cpp"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+// The same in Rust (device/wsa/common/rust/README.md), without libstd as the one above is without
+// libc++ (rust/src/lib.rs): only core, from the sources of AOSP's toolchain.
+rust_ffi_shared {
+    name: "libndk_translation_proxy_libwebviewchromium_plat_support_rust",
+    stem: "libndk_translation_proxy_libwebviewchromium_plat_support",
+    crate_name: "ndk_translation_proxy_libwebviewchromium_plat_support",
+    edition: "2021",
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: true,
+        default: false,
+    }),
+    compile_multilib: "64",
+    srcs: ["rust/src/lib.rs"],
+    prefer_rlib: true,
+    no_stdlibs: true,
+    stdlibs: [
+        "libcompiler_builtins.rust_sysroot",
+        "libcore.rust_sysroot",
+    ],
+}
+
+rust_test_host {
+    name: "libndk_translation_proxy_libwebviewchromium_plat_support_rust_test",
+    crate_name: "ndk_translation_proxy_libwebviewchromium_plat_support_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/lib.rs"],
+}

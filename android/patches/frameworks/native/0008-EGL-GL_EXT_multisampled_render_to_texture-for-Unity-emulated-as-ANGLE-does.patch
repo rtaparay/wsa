@@ -1,0 +1,924 @@
+EGL: GL_EXT_multisampled_render_to_texture for Unity, emulated as ANGLE does.
+
+MONOPOLY GO stayed black (Unity 6000.3, URP). Unity's native render passes antialias only
+through GL_EXT_multisampled_render_to_texture, and every frame failed without it: "RenderPass:
+Attachment 0 was created with 1 samples but 2 samples were requested", then "Not inside a
+Renderpass". WSA's OpenGL ES driver multisamples renderbuffers but does not have the extension.
+
+libEGL now emulates it where the driver lacks it, the way ANGLE does on GPUs without tiles:
+glFramebufferTexture2DMultisampleEXT attaches a multisample renderbuffer of the texture's size
+and format, and a blit resolves it into the texture when the app binds another framebuffer,
+reads from this one, attaches something else there, deletes it, calls glFinish, or the context
+stops being current. glInvalidateFramebuffer skips the resolve. Where the driver does not tell
+texture sizes (glGetTexLevelParameteriv, OpenGL ES 3.1), the extension's textures and
+renderbuffers get one sample, so they still render, without antialiasing.
+
+Only contexts of Unity's render threads (UnityMain, UnityGfxDeviceW) get it. Other apps get by
+without the extension, and Chrome or Flutter would render differently with it.
+debug.wsa.msrtt=1 turns it on in every OpenGL ES 3 context, 0 nowhere.
+
+diff --git a/opengl/libs/Android.bp b/opengl/libs/Android.bp
+index 91250b9..733766a 100644
+--- a/opengl/libs/Android.bp
++++ b/opengl/libs/Android.bp
+@@ -168,6 +168,7 @@ cc_library_shared {
+         "EGL/egl_display.cpp",
+         "EGL/egl_object.cpp",
+         "EGL/egl_layers.cpp",
++        "EGL/egl_msrtt.cpp",
+         "EGL/egl.cpp",
+         "EGL/eglApi.cpp",
+         "EGL/egl_platform_entries.cpp",
+diff --git a/opengl/libs/EGL/egl_msrtt.cpp b/opengl/libs/EGL/egl_msrtt.cpp
+new file mode 100644
+index 0000000..ed56bf7
+--- /dev/null
++++ b/opengl/libs/EGL/egl_msrtt.cpp
+@@ -0,0 +1,737 @@
++/*
++ * Copyright 2026 Marek Wesołowski - wesmar
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// WSA-Rust: GL_EXT_multisampled_render_to_texture for a driver without it.
++//
++// WSA's OpenGL ES driver multisamples renderbuffers, but it cannot render multisampled into a
++// texture. Unity 6 URP antialiases only through the extension: without it every frame failed with
++// "RenderPass: Attachment 0 was created with 1 samples but 2 samples were requested" and the
++// screen stayed black (MONOPOLY GO).
++//
++// The emulation is ANGLE's for GPUs without tiles. glFramebufferTexture2DMultisampleEXT attaches a
++// multisample renderbuffer of the texture's size and format in its place. Once the app has drawn
++// into it, a blit resolves it into the texture when the app binds another framebuffer, reads from
++// this one, deletes it, attaches something else there, calls glFinish, or leaves the context.
++// glFenceSync does not resolve: apps fence their buffers in the middle of render passes, and each
++// fence would cost a blit. glInvalidateFramebuffer on the attachment skips the resolve, as tilers
++// skip the write-back. The renderbuffer keeps its samples between resolves, so a render pass that
++// loads instead of clearing finds what the last one left; what the app wrote into the texture by
++// other means in between it does not see, which tilers would load.
++//
++// The driver's table of entries is shared by all contexts, so the hooks below replace entries in
++// it for the whole process, and do nothing more than call the driver in a context that does not
++// emulate. Only Unity's contexts emulate by default: its render threads are UnityMain and
++// UnityGfxDeviceW. Other apps get by without the extension, and with it Chrome or Flutter would
++// change how they render. debug.wsa.msrtt=1 emulates in every OpenGL ES 3 context, 0 in none.
++
++#include "egl_msrtt.h"
++
++#include <android-base/properties.h>
++#include <log/log.h>
++#include <string.h>
++#include <sys/prctl.h>
++
++#include <algorithm>
++#include <atomic>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++#include "egl_object.h"
++#include "egldefs.h"
++
++namespace android {
++
++namespace {
++
++using gl_t = gl_hooks_t::gl_t;
++
++constexpr char kExtension[] = "GL_EXT_multisampled_render_to_texture";
++
++// An image attached with glFramebufferTexture2DMultisampleEXT.
++struct Attachment {
++    GLenum point = 0;
++    GLuint texture = 0; // 0 once the app deleted it: rendering goes on, nothing to resolve into
++    GLenum textarget = 0;
++    GLint level = 0;
++    GLsizei requested = 0; // the app's sample count
++    GLsizei samples = 0;   // the renderbuffer's
++    GLsizei width = 0, height = 0;
++    GLuint renderbuffer = 0; // what the app renders into
++    GLuint source = 0;       // our framebuffers for the resolve: the renderbuffer alone...
++    GLuint target = 0;       // ...and the texture alone
++    bool drawn = false;      // rendered to since the last resolve
++};
++
++struct Framebuffer {
++    std::vector<Attachment> attachments;
++};
++
++} // namespace
++
++struct MsrttContext {
++    std::unordered_map<GLuint, Framebuffer> framebuffers; // those with such attachments
++    std::unordered_map<GLuint, GLenum> readBuffers;       // where not GL_COLOR_ATTACHMENT0
++    std::unordered_map<GLenum, GLint> maxSamples;         // per renderbuffer format
++    GLuint draw = 0, read = 0;                            // the app's bindings
++    int sizes = -1; // whether the driver tells a texture's size (OpenGL ES 3.1): -1 not asked yet
++    Framebuffer* drawFb = nullptr;                        // framebuffers[draw], if there
++    Framebuffer* readFb = nullptr;                        // framebuffers[read], if there
++    bool scissor = false;
++};
++
++namespace {
++
++gl_t sDriver; // the driver's entries, as they were before the hooks replaced them
++bool sInstalled = false;
++std::mutex sInstallLock;
++thread_local MsrttContext* tCurrent = nullptr;
++
++template <typename F>
++bool Missing(F f) {
++    return f == nullptr || reinterpret_cast<void*>(f) == reinterpret_cast<void*>(&gl_unimplemented);
++}
++
++bool IsColor(GLenum point) {
++    return point >= GL_COLOR_ATTACHMENT0 && point < GL_COLOR_ATTACHMENT0 + 32;
++}
++
++GLbitfield Mask(GLenum point) {
++    switch (point) {
++        case GL_DEPTH_ATTACHMENT:
++            return GL_DEPTH_BUFFER_BIT;
++        case GL_STENCIL_ATTACHMENT:
++            return GL_STENCIL_BUFFER_BIT;
++        case GL_DEPTH_STENCIL_ATTACHMENT:
++            return GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
++        default:
++            return GL_COLOR_BUFFER_BIT;
++    }
++}
++
++// Whether `outer` covers all of `inner`: GL_DEPTH_STENCIL_ATTACHMENT is both depth and stencil.
++bool Covers(GLenum outer, GLenum inner) {
++    return outer == inner ||
++            (outer == GL_DEPTH_STENCIL_ATTACHMENT &&
++             (inner == GL_DEPTH_ATTACHMENT || inner == GL_STENCIL_ATTACHMENT));
++}
++
++bool Overlaps(GLenum a, GLenum b) {
++    return Covers(a, b) || Covers(b, a);
++}
++
++// Renderbuffers take only sized formats.
++GLenum Sized(GLint format) {
++    switch (format) {
++        case GL_RGBA:
++            return GL_RGBA8;
++        case GL_RGB:
++            return GL_RGB8;
++        case GL_DEPTH_COMPONENT:
++            return GL_DEPTH_COMPONENT24;
++        case GL_DEPTH_STENCIL:
++            return GL_DEPTH24_STENCIL8;
++        default:
++            return GLenum(format);
++    }
++}
++
++GLuint Bound(const MsrttContext& c, GLenum target) {
++    return target == GL_READ_FRAMEBUFFER ? c.read : c.draw;
++}
++
++Framebuffer* Find(MsrttContext& c, GLuint name) {
++    if (name == 0) return nullptr;
++    auto it = c.framebuffers.find(name);
++    return it == c.framebuffers.end() ? nullptr : &it->second;
++}
++
++void Refresh(MsrttContext& c) {
++    c.drawFb = Find(c, c.draw);
++    c.readFb = Find(c, c.read);
++}
++
++void Restore(const MsrttContext& c) {
++    sDriver.glBindFramebuffer(GL_READ_FRAMEBUFFER, c.read);
++    sDriver.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c.draw);
++}
++
++GLint MaxSamples(MsrttContext& c, GLenum format) {
++    auto it = c.maxSamples.find(format);
++    if (it != c.maxSamples.end()) return it->second;
++    GLint counts = 0, max = 0;
++    sDriver.glGetInternalformativ(GL_RENDERBUFFER, format, GL_NUM_SAMPLE_COUNTS, 1, &counts);
++    if (counts > 0) {
++        // Listed from the highest.
++        sDriver.glGetInternalformativ(GL_RENDERBUFFER, format, GL_SAMPLES, 1, &max);
++    }
++    c.maxSamples[format] = max;
++    return max;
++}
++
++// glGetTexLevelParameteriv is OpenGL ES 3.1. Where the driver does not answer it, nothing
++// multisamples: the extension's textures and renderbuffers alike get one sample, so that they still
++// make complete framebuffers.
++bool Sizes(MsrttContext& c) {
++    if (c.sizes < 0) {
++        c.sizes = 0;
++        if (!Missing(sDriver.glGetTexLevelParameteriv)) {
++            GLint previous = 0, width = 0;
++            GLuint texture = 0;
++            sDriver.glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
++            sDriver.glGenTextures(1, &texture);
++            sDriver.glBindTexture(GL_TEXTURE_2D, texture);
++            sDriver.glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 4, 4);
++            sDriver.glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
++            sDriver.glBindTexture(GL_TEXTURE_2D, GLuint(previous));
++            sDriver.glDeleteTextures(1, &texture);
++            c.sizes = width == 4;
++            // A driver that refuses the query leaves an error the app did not cause.
++            if (!c.sizes) sDriver.glGetError();
++        }
++        if (!c.sizes) ALOGW("WSA-Rust: no texture sizes from the driver, so no multisampling");
++    }
++    return c.sizes > 0;
++}
++
++// The renderbuffer that stands in for a texture: its size and format, multisampled. False when the
++// format does not multisample, or the driver does not tell the texture's size.
++bool Allocate(MsrttContext& c, Attachment& a) {
++    if (!Sizes(c)) return false;
++    const bool cube = a.textarget != GL_TEXTURE_2D;
++    const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
++    GLint previous = 0, width = 0, height = 0, format = 0;
++    sDriver.glGetIntegerv(cube ? GL_TEXTURE_BINDING_CUBE_MAP : GL_TEXTURE_BINDING_2D, &previous);
++    sDriver.glBindTexture(target, a.texture);
++    sDriver.glGetTexLevelParameteriv(a.textarget, a.level, GL_TEXTURE_WIDTH, &width);
++    sDriver.glGetTexLevelParameteriv(a.textarget, a.level, GL_TEXTURE_HEIGHT, &height);
++    sDriver.glGetTexLevelParameteriv(a.textarget, a.level, GL_TEXTURE_INTERNAL_FORMAT, &format);
++    sDriver.glBindTexture(target, GLuint(previous));
++    if (width <= 0 || height <= 0) return false;
++
++    const GLenum sized = Sized(format);
++    const GLint max = MaxSamples(c, sized);
++    if (max < 2) return false;
++    a.samples = std::min<GLsizei>(a.requested, max);
++    a.width = width;
++    a.height = height;
++
++    sDriver.glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous);
++    sDriver.glGenRenderbuffers(1, &a.renderbuffer);
++    sDriver.glBindRenderbuffer(GL_RENDERBUFFER, a.renderbuffer);
++    sDriver.glRenderbufferStorageMultisample(GL_RENDERBUFFER, a.samples, sized, width, height);
++    sDriver.glBindRenderbuffer(GL_RENDERBUFFER, GLuint(previous));
++    return true;
++}
++
++// Binds our two framebuffers of the attachment: the renderbuffer for reading, the texture for
++// drawing, both at the same point (a color one at GL_COLOR_ATTACHMENT0, the default buffer).
++void Prepare(Attachment& a) {
++    if (a.source) {
++        sDriver.glBindFramebuffer(GL_READ_FRAMEBUFFER, a.source);
++        sDriver.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, a.target);
++        return;
++    }
++    const GLenum point = IsColor(a.point) ? GL_COLOR_ATTACHMENT0 : a.point;
++    GLuint names[2] = {};
++    sDriver.glGenFramebuffers(2, names);
++    a.source = names[0];
++    a.target = names[1];
++    sDriver.glBindFramebuffer(GL_READ_FRAMEBUFFER, a.source);
++    sDriver.glFramebufferRenderbuffer(GL_READ_FRAMEBUFFER, point, GL_RENDERBUFFER, a.renderbuffer);
++    sDriver.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, a.target);
++    sDriver.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, point, a.textarget, a.texture, a.level);
++}
++
++// Resolves what was drawn into the texture. True if it changed the bindings: the caller restores
++// them.
++bool ResolveOne(const MsrttContext& c, Attachment& a) {
++    if (!a.drawn) return false;
++    a.drawn = false;
++    if (!a.texture) return false;
++    Prepare(a);
++    // A blit is clipped by the scissor, and by nothing else that draws.
++    if (c.scissor) sDriver.glDisable(GL_SCISSOR_TEST);
++    sDriver.glBlitFramebuffer(0, 0, a.width, a.height, 0, 0, a.width, a.height, Mask(a.point),
++                              GL_NEAREST);
++    if (c.scissor) sDriver.glEnable(GL_SCISSOR_TEST);
++    return true;
++}
++
++void Resolve(const MsrttContext& c, Framebuffer* fb) {
++    if (!fb) return;
++    bool rebound = false;
++    for (Attachment& a : fb->attachments) rebound |= ResolveOne(c, a);
++    if (rebound) Restore(c);
++}
++
++void Release(Attachment& a) {
++    // Deleted while attached to a bound framebuffer, it leaves that framebuffer too.
++    if (a.renderbuffer) sDriver.glDeleteRenderbuffers(1, &a.renderbuffer);
++    if (a.source) {
++        const GLuint names[2] = {a.source, a.target};
++        sDriver.glDeleteFramebuffers(2, names);
++    }
++    a = Attachment();
++}
++
++// The app attaches something else at `point` of the framebuffer bound to `target`.
++void Detach(MsrttContext& c, GLenum target, GLenum point) {
++    auto it = c.framebuffers.find(Bound(c, target));
++    if (it == c.framebuffers.end()) return;
++    std::vector<Attachment>& list = it->second.attachments;
++    for (auto a = list.begin(); a != list.end();) {
++        if (!Overlaps(a->point, point)) {
++            ++a;
++            continue;
++        }
++        if (ResolveOne(c, *a)) Restore(c);
++        Release(*a);
++        a = list.erase(a);
++    }
++    if (list.empty()) {
++        c.framebuffers.erase(it);
++        Refresh(c);
++    }
++}
++
++void Drawn() {
++    MsrttContext* c = tCurrent;
++    if (!c || !c->drawFb) return;
++    for (Attachment& a : c->drawFb->attachments) a.drawn = true;
++}
++
++// While the app reads color from a framebuffer whose read buffer we multisample, it reads the
++// texture, resolved: reading a multisample buffer is an error, and the extension makes it the
++// texture's contents.
++class ReadRedirect {
++public:
++    explicit ReadRedirect(bool color) {
++        MsrttContext* c = tCurrent;
++        if (!color || !c || !c->readFb) return;
++        const auto buffer = c->readBuffers.find(c->read);
++        const GLenum point = buffer == c->readBuffers.end() ? GL_COLOR_ATTACHMENT0 : buffer->second;
++        for (Attachment& a : c->readFb->attachments) {
++            if (a.point != point || !a.texture) continue;
++            ResolveOne(*c, a);
++            Prepare(a);
++            sDriver.glBindFramebuffer(GL_READ_FRAMEBUFFER, a.target);
++            sDriver.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c->draw);
++            mContext = c;
++            return;
++        }
++    }
++    ~ReadRedirect() {
++        if (mContext) sDriver.glBindFramebuffer(GL_READ_FRAMEBUFFER, mContext->read);
++    }
++    ReadRedirect(const ReadRedirect&) = delete;
++    ReadRedirect& operator=(const ReadRedirect&) = delete;
++
++private:
++    MsrttContext* mContext = nullptr;
++};
++
++// Hooks for whole families of entries, by signature.
++template <typename F>
++struct Hook;
++
++template <typename R, typename... A>
++struct Hook<R (*)(A...)> {
++    using Fn = R (*)(A...);
++
++    // Draws and clears.
++    template <Fn gl_t::*M>
++    static R Draw(A... a) {
++        Drawn();
++        return (sDriver.*M)(a...);
++    }
++    // Reads from the read framebuffer.
++    template <Fn gl_t::*M>
++    static R Read(A... a) {
++        ReadRedirect redirect(true);
++        return (sDriver.*M)(a...);
++    }
++    // Waits for the GPU: what was drawn must be in the textures.
++    template <Fn gl_t::*M>
++    static R Sync(A... a) {
++        if (MsrttContext* c = tCurrent) Resolve(*c, c->drawFb);
++        return (sDriver.*M)(a...);
++    }
++};
++
++// Entries that attach an image at (target, attachment).
++template <typename F>
++struct AttachHook;
++
++template <typename R, typename... A>
++struct AttachHook<R (*)(GLenum, GLenum, A...)> {
++    using Fn = R (*)(GLenum, GLenum, A...);
++
++    template <Fn gl_t::*M>
++    static R Attach(GLenum target, GLenum point, A... a) {
++        if (MsrttContext* c = tCurrent) Detach(*c, target, point);
++        return (sDriver.*M)(target, point, a...);
++    }
++};
++
++using BlitFn = void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
++
++template <BlitFn gl_t::*M>
++void Blit(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1,
++          GLint dstY1, GLbitfield mask, GLenum filter) {
++    ReadRedirect redirect(mask == GL_COLOR_BUFFER_BIT);
++    Drawn();
++    (sDriver.*M)(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
++}
++
++using InvalidateFn = void (*)(GLenum, GLsizei, const GLenum*);
++
++// The app does not need these attachments any more: nothing to resolve.
++template <InvalidateFn gl_t::*M>
++void Invalidate(GLenum target, GLsizei count, const GLenum* points) {
++    MsrttContext* c = tCurrent;
++    Framebuffer* fb = !c ? nullptr : target == GL_READ_FRAMEBUFFER ? c->readFb : c->drawFb;
++    if (fb && points) {
++        for (GLsizei i = 0; i < count; ++i) {
++            for (Attachment& a : fb->attachments) {
++                if (Covers(points[i], a.point)) a.drawn = false;
++            }
++        }
++    }
++    (sDriver.*M)(target, count, points);
++}
++
++void FramebufferTexture2DMultisample(GLenum target, GLenum point, GLenum textarget, GLuint texture,
++                                     GLint level, GLsizei samples) {
++    MsrttContext* c = tCurrent;
++    if (!c) {
++        sDriver.glFramebufferTexture2DMultisampleEXT(target, point, textarget, texture, level,
++                                                     samples);
++        return;
++    }
++    const GLuint name = Bound(*c, target);
++    if (Framebuffer* fb = Find(*c, name)) {
++        for (const Attachment& a : fb->attachments) {
++            if (a.point == point && a.texture && a.texture == texture &&
++                a.textarget == textarget && a.level == level && a.requested == samples) {
++                return; // attached already
++            }
++        }
++    }
++    Detach(*c, target, point);
++
++    Attachment a;
++    a.point = point;
++    a.texture = texture;
++    a.textarget = textarget;
++    a.level = level;
++    a.requested = samples;
++    if (name && texture && samples > 1 && Allocate(*c, a)) {
++        sDriver.glFramebufferRenderbuffer(target, point, GL_RENDERBUFFER, a.renderbuffer);
++        c->framebuffers[name].attachments.push_back(a);
++        Refresh(*c);
++        return;
++    }
++    // One sample, or a texture we cannot stand in for: the texture itself, which renders right,
++    // without antialiasing.
++    sDriver.glFramebufferTexture2D(target, point, textarget, texture, level);
++}
++
++void RenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum format, GLsizei width,
++                                    GLsizei height) {
++    MsrttContext* c = tCurrent;
++    if (!c) {
++        sDriver.glRenderbufferStorageMultisampleEXT(target, samples, format, width, height);
++        return;
++    }
++    // The extension's renderbuffers are the core ones, which match its textures' samples.
++    const GLenum sized = Sized(GLint(format));
++    const GLint max = Sizes(*c) ? MaxSamples(*c, sized) : 0;
++    samples = std::min<GLsizei>(samples, max);
++    sDriver.glRenderbufferStorageMultisample(target, samples, sized, width, height);
++}
++
++void BindFramebuffer(GLenum target, GLuint name) {
++    MsrttContext* c = tCurrent;
++    if (!c) {
++        sDriver.glBindFramebuffer(target, name);
++        return;
++    }
++    const bool draw = target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER;
++    const bool read = target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER;
++    if (draw && name != c->draw) Resolve(*c, c->drawFb);
++    sDriver.glBindFramebuffer(target, name);
++    if (draw) c->draw = name;
++    if (read) c->read = name;
++    Refresh(*c);
++}
++
++void DeleteFramebuffers(GLsizei n, const GLuint* names) {
++    MsrttContext* c = tCurrent;
++    if (c && names && n > 0) {
++        for (GLsizei i = 0; i < n; ++i) {
++            if (!names[i]) continue;
++            c->readBuffers.erase(names[i]);
++            auto it = c->framebuffers.find(names[i]);
++            if (it == c->framebuffers.end()) continue;
++            for (Attachment& a : it->second.attachments) {
++                if (ResolveOne(*c, a)) Restore(*c);
++                Release(a);
++            }
++            c->framebuffers.erase(it);
++        }
++        // Deleting a bound framebuffer binds the default one.
++        for (GLsizei i = 0; i < n; ++i) {
++            if (names[i] && names[i] == c->draw) c->draw = 0;
++            if (names[i] && names[i] == c->read) c->read = 0;
++        }
++        Refresh(*c);
++    }
++    sDriver.glDeleteFramebuffers(n, names);
++}
++
++void DeleteTextures(GLsizei n, const GLuint* names) {
++    MsrttContext* c = tCurrent;
++    if (c && names && n > 0) {
++        for (auto& [name, fb] : c->framebuffers) {
++            for (Attachment& a : fb.attachments) {
++                if (!a.texture || std::find(names, names + n, a.texture) == names + n) continue;
++                // The renderbuffer stays as the framebuffer's storage; the texture's name may come
++                // back for another texture, which must not receive resolves.
++                a.texture = 0;
++                a.drawn = false;
++                if (a.source) {
++                    const GLuint ours[2] = {a.source, a.target};
++                    sDriver.glDeleteFramebuffers(2, ours);
++                    a.source = a.target = 0;
++                }
++            }
++        }
++    }
++    sDriver.glDeleteTextures(n, names);
++}
++
++void ReadBuffer(GLenum mode) {
++    MsrttContext* c = tCurrent;
++    if (c && c->read) {
++        if (mode == GL_COLOR_ATTACHMENT0) {
++            c->readBuffers.erase(c->read);
++        } else {
++            c->readBuffers[c->read] = mode;
++        }
++    }
++    sDriver.glReadBuffer(mode);
++}
++
++void Enable(GLenum cap) {
++    MsrttContext* c = tCurrent;
++    if (c && cap == GL_SCISSOR_TEST) c->scissor = true;
++    sDriver.glEnable(cap);
++}
++
++void Disable(GLenum cap) {
++    MsrttContext* c = tCurrent;
++    if (c && cap == GL_SCISSOR_TEST) c->scissor = false;
++    sDriver.glDisable(cap);
++}
++
++// Our attachments answer as the textures the app attached.
++void GetFramebufferAttachmentParameteriv(GLenum target, GLenum point, GLenum pname, GLint* params) {
++    MsrttContext* c = tCurrent;
++    if (c && params) {
++        Framebuffer* fb = target == GL_READ_FRAMEBUFFER ? c->readFb : c->drawFb;
++        const Attachment* found = nullptr;
++        if (fb) {
++            for (const Attachment& a : fb->attachments) {
++                if (Covers(a.point, point)) found = &a;
++            }
++        }
++        if (found && found->texture) {
++            switch (pname) {
++                case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE:
++                    *params = GL_TEXTURE;
++                    return;
++                case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME:
++                    *params = GLint(found->texture);
++                    return;
++                case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL:
++                    *params = found->level;
++                    return;
++                case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE:
++                    *params = found->textarget == GL_TEXTURE_2D ? 0 : GLint(found->textarget);
++                    return;
++                case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER:
++                    *params = 0;
++                    return;
++                case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_SAMPLES_EXT:
++                    *params = found->samples;
++                    return;
++            }
++        } else if (pname == GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_SAMPLES_EXT) {
++            *params = 0;
++            return;
++        }
++    }
++    sDriver.glGetFramebufferAttachmentParameteriv(target, point, pname, params);
++}
++
++#define WSA_HOOK(kind, name) hooks.name = Hook<decltype(gl_t::name)>::kind<&gl_t::name>
++#define WSA_ATTACH(name) hooks.name = AttachHook<decltype(gl_t::name)>::Attach<&gl_t::name>
++
++void Install(gl_t& hooks) {
++    sDriver = hooks;
++    // Other threads may be calling through the table: the copy is complete before any hook in it.
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++
++    WSA_HOOK(Draw, glClear);
++    WSA_HOOK(Draw, glClearBufferfi);
++    WSA_HOOK(Draw, glClearBufferfv);
++    WSA_HOOK(Draw, glClearBufferiv);
++    WSA_HOOK(Draw, glClearBufferuiv);
++    WSA_HOOK(Draw, glDrawArrays);
++    WSA_HOOK(Draw, glDrawArraysIndirect);
++    WSA_HOOK(Draw, glDrawArraysInstanced);
++    WSA_HOOK(Draw, glDrawArraysInstancedANGLE);
++    WSA_HOOK(Draw, glDrawArraysInstancedBaseInstanceEXT);
++    WSA_HOOK(Draw, glDrawArraysInstancedEXT);
++    WSA_HOOK(Draw, glDrawArraysInstancedNV);
++    WSA_HOOK(Draw, glDrawElements);
++    WSA_HOOK(Draw, glDrawElementsBaseVertex);
++    WSA_HOOK(Draw, glDrawElementsBaseVertexEXT);
++    WSA_HOOK(Draw, glDrawElementsBaseVertexOES);
++    WSA_HOOK(Draw, glDrawElementsIndirect);
++    WSA_HOOK(Draw, glDrawElementsInstanced);
++    WSA_HOOK(Draw, glDrawElementsInstancedANGLE);
++    WSA_HOOK(Draw, glDrawElementsInstancedBaseInstanceEXT);
++    WSA_HOOK(Draw, glDrawElementsInstancedBaseVertex);
++    WSA_HOOK(Draw, glDrawElementsInstancedBaseVertexBaseInstanceEXT);
++    WSA_HOOK(Draw, glDrawElementsInstancedBaseVertexEXT);
++    WSA_HOOK(Draw, glDrawElementsInstancedBaseVertexOES);
++    WSA_HOOK(Draw, glDrawElementsInstancedEXT);
++    WSA_HOOK(Draw, glDrawElementsInstancedNV);
++    WSA_HOOK(Draw, glDrawRangeElements);
++    WSA_HOOK(Draw, glDrawRangeElementsBaseVertex);
++    WSA_HOOK(Draw, glDrawRangeElementsBaseVertexEXT);
++    WSA_HOOK(Draw, glDrawRangeElementsBaseVertexOES);
++    WSA_HOOK(Draw, glDrawTransformFeedbackEXT);
++    WSA_HOOK(Draw, glDrawTransformFeedbackInstancedEXT);
++    WSA_HOOK(Draw, glMultiDrawArraysEXT);
++    WSA_HOOK(Draw, glMultiDrawArraysIndirectEXT);
++    WSA_HOOK(Draw, glMultiDrawElementsBaseVertexEXT);
++    WSA_HOOK(Draw, glMultiDrawElementsEXT);
++    WSA_HOOK(Draw, glMultiDrawElementsIndirectEXT);
++
++    WSA_HOOK(Read, glReadPixels);
++    WSA_HOOK(Read, glReadnPixels);
++    WSA_HOOK(Read, glReadnPixelsEXT);
++    WSA_HOOK(Read, glReadnPixelsKHR);
++    WSA_HOOK(Read, glCopyTexImage2D);
++    WSA_HOOK(Read, glCopyTexSubImage2D);
++    WSA_HOOK(Read, glCopyTexSubImage3D);
++    WSA_HOOK(Read, glCopyTexSubImage3DOES);
++
++    WSA_HOOK(Sync, glFinish);
++
++    WSA_ATTACH(glFramebufferTexture2D);
++    WSA_ATTACH(glFramebufferTextureLayer);
++    WSA_ATTACH(glFramebufferRenderbuffer);
++    WSA_ATTACH(glFramebufferTexture);
++    WSA_ATTACH(glFramebufferTextureEXT);
++    WSA_ATTACH(glFramebufferTextureOES);
++    WSA_ATTACH(glFramebufferTexture3DOES);
++    WSA_ATTACH(glFramebufferTextureMultiviewOVR);
++    WSA_ATTACH(glFramebufferTextureMultisampleMultiviewOVR);
++
++    hooks.glBlitFramebuffer = Blit<&gl_t::glBlitFramebuffer>;
++    hooks.glBlitFramebufferANGLE = Blit<&gl_t::glBlitFramebufferANGLE>;
++    hooks.glBlitFramebufferNV = Blit<&gl_t::glBlitFramebufferNV>;
++    hooks.glInvalidateFramebuffer = Invalidate<&gl_t::glInvalidateFramebuffer>;
++    hooks.glDiscardFramebufferEXT = Invalidate<&gl_t::glDiscardFramebufferEXT>;
++    hooks.glFramebufferTexture2DMultisampleEXT = FramebufferTexture2DMultisample;
++    hooks.glRenderbufferStorageMultisampleEXT = RenderbufferStorageMultisample;
++    hooks.glBindFramebuffer = BindFramebuffer;
++    hooks.glDeleteFramebuffers = DeleteFramebuffers;
++    hooks.glDeleteTextures = DeleteTextures;
++    hooks.glReadBuffer = ReadBuffer;
++    hooks.glEnable = Enable;
++    hooks.glDisable = Disable;
++    hooks.glGetFramebufferAttachmentParameteriv = GetFramebufferAttachmentParameteriv;
++}
++
++#undef WSA_HOOK
++#undef WSA_ATTACH
++
++bool Wanted() {
++    const std::string mode = base::GetProperty("debug.wsa.msrtt", "");
++    if (mode == "0") return false;
++    if (mode == "1") return true;
++    char thread[17] = {};
++    prctl(PR_GET_NAME, thread, 0, 0, 0);
++    return strncmp(thread, "Unity", 5) == 0;
++}
++
++} // namespace
++
++bool msrttSetUp(egl_context_t* c, const std::string& extensions) {
++    if (c->msrtt || c->version != egl_connection_t::GLESv2_INDEX) return false;
++    if ((" " + extensions + " ").find(std::string(" ") + kExtension + " ") != std::string::npos) {
++        return false;
++    }
++    if (!Wanted()) return false;
++
++    std::lock_guard<std::mutex> lock(sInstallLock);
++    gl_t& hooks = c->cnx->hooks[c->version]->gl;
++    const gl_t& driver = sInstalled ? sDriver : hooks;
++    // "OpenGL ES 3.1 ...": the emulation needs OpenGL ES 3.
++    const char* version = reinterpret_cast<const char*>(driver.glGetString(GL_VERSION));
++    if (!version || strncmp(version, "OpenGL ES ", 10) != 0 || version[10] < '3' ||
++        version[10] > '9') {
++        return false;
++    }
++    if (Missing(driver.glBlitFramebuffer) || Missing(driver.glRenderbufferStorageMultisample) ||
++        Missing(driver.glGetInternalformativ)) {
++        return false;
++    }
++    if (!sInstalled) {
++        Install(hooks);
++        sInstalled = true;
++    }
++    c->msrtt = new MsrttContext();
++    char thread[17] = {};
++    prctl(PR_GET_NAME, thread, 0, 0, 0);
++    ALOGI("WSA-Rust: %s emulated in %s's context", kExtension, thread);
++    return true;
++}
++
++void msrttMakeCurrent(egl_context_t* c) {
++    tCurrent = c ? c->msrtt : nullptr;
++}
++
++void msrttLoseCurrent(egl_context_t* c) {
++    if (c && tCurrent == c->msrtt) tCurrent = nullptr;
++}
++
++void msrttResolve(egl_context_t* c) {
++    if (!c || !c->msrtt || tCurrent != c->msrtt) return;
++    Resolve(*c->msrtt, c->msrtt->drawFb);
++}
++
++void msrttFree(MsrttContext* m) {
++    if (tCurrent == m) tCurrent = nullptr;
++    delete m;
++}
++
++} // namespace android
+diff --git a/opengl/libs/EGL/egl_msrtt.h b/opengl/libs/EGL/egl_msrtt.h
+new file mode 100644
+index 0000000..4cd3ea2
+--- /dev/null
++++ b/opengl/libs/EGL/egl_msrtt.h
+@@ -0,0 +1,49 @@
++/*
++ * Copyright 2026 Marek Wesołowski - wesmar
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#ifndef ANDROID_EGL_MSRTT_H
++#define ANDROID_EGL_MSRTT_H
++
++#include <string>
++
++namespace android {
++
++class egl_context_t;
++struct MsrttContext;
++
++// WSA-Rust: GL_EXT_multisampled_render_to_texture where the driver lacks it, as ANGLE emulates it
++// on GPUs without tiles: a multisample renderbuffer stands in for the texture, and a blit resolves
++// it into the texture when the app stops rendering to it. Unity 6 URP asks for it whenever it
++// antialiases, and drew nothing without it.
++
++// Called once per context, current, with the driver's extensions. True if the context emulates the
++// extension, which the caller then adds to the extensions it reports.
++bool msrttSetUp(egl_context_t* c, const std::string& extensions);
++
++// After eglMakeCurrent made c (or no context) current on this thread.
++void msrttMakeCurrent(egl_context_t* c);
++
++// The context stops being current on this thread.
++void msrttLoseCurrent(egl_context_t* c);
++
++// Before c, current on this thread, stops being current: what it rendered goes into its textures.
++void msrttResolve(egl_context_t* c);
++
++void msrttFree(MsrttContext* m);
++
++} // namespace android
++
++#endif // ANDROID_EGL_MSRTT_H
+diff --git a/opengl/libs/EGL/egl_object.cpp b/opengl/libs/EGL/egl_object.cpp
+index 33a77c4..a6a4be0 100644
+--- a/opengl/libs/EGL/egl_object.cpp
++++ b/opengl/libs/EGL/egl_object.cpp
+@@ -300,7 +300,12 @@ egl_context_t::egl_context_t(EGLDisplay dpy, EGLContext context, EGLConfig confi
+         cnx(cnx),
+         version(version) {}
+ 
++egl_context_t::~egl_context_t() {
++    msrttFree(msrtt);
++}
++
+ void egl_context_t::onLooseCurrent() {
++    msrttLoseCurrent(this);
+     read = nullptr;
+     draw = nullptr;
+ }
+@@ -339,6 +344,11 @@ void egl_context_t::onMakeCurrent(EGLSurface draw, EGLSurface read) {
+         if (*f != gl_noop) *f = gl_noop;
+     }
+ 
++    // WSA-Rust: GL_EXT_multisampled_render_to_texture where the driver lacks it (egl_msrtt.cpp).
++    if (msrttSetUp(this, gl_extensions)) {
++        gl_extensions.append(" GL_EXT_multisampled_render_to_texture");
++    }
++
+     // tokenize the supported extensions for the glGetStringi() wrapper
+     std::stringstream ss;
+     std::string str;
+diff --git a/opengl/libs/EGL/egl_object.h b/opengl/libs/EGL/egl_object.h
+index e593b1c..0baa0f1 100644
+--- a/opengl/libs/EGL/egl_object.h
++++ b/opengl/libs/EGL/egl_object.h
+@@ -29,6 +29,7 @@
+ #include <vector>
+ 
+ #include "egl_display.h"
++#include "egl_msrtt.h"
+ 
+ namespace android {
+ 
+@@ -186,7 +187,7 @@ private:
+ 
+ class egl_context_t : public egl_object_t {
+ protected:
+-    ~egl_context_t() {}
++    ~egl_context_t();
+ 
+ public:
+     typedef egl_object_t::LocalRef<egl_context_t, EGLContext> Ref;
+@@ -206,6 +207,8 @@ public:
+     int version;
+     std::string gl_extensions;
+     std::vector<std::string> tokenized_gl_extensions;
++    // WSA-Rust: GL_EXT_multisampled_render_to_texture emulated in this context (egl_msrtt.cpp).
++    MsrttContext* msrtt = nullptr;
+ };
+ 
+ typedef egl_surface_t::Ref SurfaceRef;
+diff --git a/opengl/libs/EGL/egl_platform_entries.cpp b/opengl/libs/EGL/egl_platform_entries.cpp
+index 6713a5c..a0c0078 100644
+--- a/opengl/libs/EGL/egl_platform_entries.cpp
++++ b/opengl/libs/EGL/egl_platform_entries.cpp
+@@ -44,6 +44,7 @@
+ #include "EGL/eglext_angle.h"
+ #include "egl_display.h"
+ #include "egl_layers.h"
++#include "egl_msrtt.h"
+ #include "egl_object.h"
+ #include "egl_tls.h"
+ #include "egl_trace.h"
+@@ -1069,9 +1070,13 @@ EGLBoolean eglMakeCurrentImpl(EGLDisplay dpy, EGLSurface draw, EGLSurface read,
+         impl_read = r->surface;
+     }
+ 
++    // WSA-Rust: what the current context drew goes into its textures before it stops being current.
++    if (cur_c != c) msrttResolve(cur_c);
++
+     EGLBoolean result = dp->makeCurrent(c, cur_c, draw, read, ctx, impl_draw, impl_read, impl_ctx);
+ 
+     if (result == EGL_TRUE) {
++        msrttMakeCurrent(c);
+         if (c) {
+             setGLHooksThreadSpecific(c->cnx->hooks[c->version]);
+             egl_tls_t::setContext(ctx);
+@@ -1608,6 +1613,9 @@ EGLenum eglQueryAPIImpl(void) {
+ }
+ 
+ EGLBoolean eglReleaseThreadImpl(void) {
++    // WSA-Rust: while the context is still current, see eglMakeCurrentImpl.
++    msrttResolve(get_context(getContext()));
++
+     egl_connection_t* const cnx = &gEGLImpl;
+     if (cnx->dso && cnx->egl.eglReleaseThread) {
+         cnx->egl.eglReleaseThread();

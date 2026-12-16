@@ -1,0 +1,30 @@
+Vulkan: GL_EXT_multisampled_render_to_texture on Dozen.
+
+An app on ANGLE over WSA's Vulkan for apps (Dozen, over D3D12) did not get
+GL_EXT_multisampled_render_to_texture: ANGLE emulates it only on tilers and Samsung. Unity 6 URP
+antialiases only through it, so MONOPOLY GO stayed black there too. With the extension forced on
+(debug.angle.feature_overrides_enabled=enableMultisampledRenderToTexture) it drew fully. Dozen now
+gets the emulation as the default; it resolves at the end of each render pass, like on desktop
+GPUs.
+
+diff --git a/src/libANGLE/renderer/vulkan/vk_renderer.cpp b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+index cec8478..584b921 100644
+--- a/src/libANGLE/renderer/vulkan/vk_renderer.cpp
++++ b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+@@ -5088,10 +5088,15 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
+     //
+     ANGLE_FEATURE_CONDITION(&mFeatures, allowMultisampledRenderToTextureEmulation,
+                             (isTileBasedRenderer && !isARM) || isSamsung);
++    // WSA-Rust: also on Dozen, WSA's Vulkan over D3D12. Unity 6 URP antialiases only through
++    // GL_EXT_multisampled_render_to_texture and draws nothing without it (MONOPOLY GO). Dozen is
++    // no tiler, so the emulation resolves at the end of each render pass, as on desktop GPUs.
++    const bool isDozen = mDriverProperties.driverID == VK_DRIVER_ID_MESA_DOZEN;
+     ANGLE_FEATURE_CONDITION(&mFeatures, enableMultisampledRenderToTexture,
+                             mFeatures.supportsMultisampledRenderToSingleSampled.enabled ||
+                                 (mFeatures.supportsDepthStencilResolve.enabled &&
+-                                 mFeatures.allowMultisampledRenderToTextureEmulation.enabled));
++                                 mFeatures.allowMultisampledRenderToTextureEmulation.enabled) ||
++                                isDozen);
+ 
+     // Currently we enable cube map arrays based on the imageCubeArray Vk feature.
+     // TODO: Check device caps for full cube map array support. http://anglebug.com/42263705

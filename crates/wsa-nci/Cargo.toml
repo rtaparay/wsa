@@ -1,0 +1,17 @@
+[package]
+name = "wsa-nci"
+description = "NFC Controller Interface 2.0 controller logic shared by the host and Android's HAL"
+version.workspace = true
+# AOSP android-15.0.0_r36's rustc and edition: Android's NFC HAL is built from this crate too
+# (android/device/wsa/wsa_x86_64/nfc/rust).
+edition = "2021"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version = "1.81"
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for checks and tests on a workstation (../README.md): AOSP builds the crate with Soong
+# (Android.bp, `libwsa_rootmode`), without Cargo.
+[package]
+name = "wsa-rootmode"
+description = "What wsa-magisk and wsa-kernelsu share: root for apps, started by init before zygote"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "wsa_rootmode"
+path = "src/lib.rs"
+
+[features]
+# `fake`: a System for the tests of the two programs (src/fake.rs).
+fake = []
+
+# Not part of the repository's root workspace.
+[workspace]
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "=0.2.161"
+
+[target.'cfg(target_os = "android")'.dependencies]
+wsa-guest = { path = "../wsa-guest" }
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

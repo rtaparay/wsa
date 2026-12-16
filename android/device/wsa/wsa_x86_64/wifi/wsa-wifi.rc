@@ -1,0 +1,8 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# The Windows host's Wi-Fi for Android (device/wsa/wsa_x86_64/wifi). The Wi-Fi service in
+# system_server asks for scans over /dev/socket/wsa_wifi.
+service wsa-wifi /system_ext/bin/wsa-wifi
+    class main
+    user system
+    group system
+    socket wsa_wifi stream 0660 system system

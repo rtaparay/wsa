@@ -1,0 +1,46 @@
+# Build output
+bin/
+obj/
+x64/
+.vs/
+*.user
+*.aps
+# Rust sources of secondary programs live in src/bin/
+!**/src/bin/
+
+# Build and analysis output
+android/reports/
+__pycache__/
+*.pyc
+
+# Never commit Microsoft binaries, decompiled code or signing material
+*.apk
+*.jar
+*.vhdx
+*.img
+# Kernel modules come from scripts/android/kernel/build-kernel.sh, never from the repository
+*.ko
+*.pk8
+*.key
+*.pem
+*.p12
+*.pfx
+vendor/
+
+# The C++ original (github.com/wesmar/wsa-next) stays local, as a reference
+/legacy/
+
+# Personal tooling and notes stay local
+merge.ps1
+src.txt
+src.md
+sesion.cluade.txt
+.claude/settings.local.json
+
+# Release tooling stays outside the repository (a copy is kept there)
+github.sh
+release/
+release-now.*
+
+# Rust build output
+/target/

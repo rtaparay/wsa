@@ -1,0 +1,513 @@
+From 67133d4da40f3ef9900eec52d3e336fe70c66e4d Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 14:52:37 +0100
+Subject: [PATCH] WSA-Rust: exports for the optional KernelSU-Next module
+
+KernelSU-Next (android/tools/kernel/kernelsu in WSA-Rust) is an optional
+root mode, loaded only when the user turns it on. Its kernelsu.ko needs
+64 symbols on x86_64 and 65 on arm64 that the kernel does not export:
+SELinux policy internals, path_mount/path_umount, kallsyms lookups and a
+few others.
+
+Export them with EXPORT_SYMBOL_FOR_MODULES(..., "kernelsu"), so modpost
+and the module loader refuse them to every other module. Nothing runs
+differently unless kernelsu.ko is loaded.
+---
+ arch/arm64/kernel/ptrace.c        | 4 ++++
+ arch/arm64/mm/cache.S             | 4 ++++
+ arch/arm64/mm/fixmap.c            | 4 ++++
+ arch/x86/mm/pgtable.c             | 4 ++++
+ fs/ext4/sysfs.c                   | 4 ++++
+ fs/fs_struct.c                    | 4 ++++
+ fs/namespace.c                    | 6 ++++++
+ fs/nsfs.c                         | 4 ++++
+ fs/open.c                         | 9 +++++++++
+ kernel/cred.c                     | 4 ++++
+ kernel/entry/syscall-common.c     | 4 ++++
+ kernel/fork.c                     | 5 +++++
+ kernel/kallsyms.c                 | 7 +++++++
+ kernel/nsproxy.c                  | 8 ++++++++
+ kernel/pid.c                      | 6 ++++++
+ kernel/seccomp.c                  | 4 ++++
+ kernel/sys.c                      | 4 ++++
+ kernel/task_work.c                | 4 ++++
+ kernel/user.c                     | 4 ++++
+ lib/is_single_threaded.c          | 4 ++++
+ mm/init-mm.c                      | 4 ++++
+ mm/maccess.c                      | 5 +++++
+ security/selinux/avc.c            | 5 +++++
+ security/selinux/hooks.c          | 5 +++++
+ security/selinux/netlink.c        | 4 ++++
+ security/selinux/ss/avtab.c       | 8 ++++++++
+ security/selinux/ss/conditional.c | 4 ++++
+ security/selinux/ss/ebitmap.c     | 8 ++++++++
+ security/selinux/ss/hashtab.c     | 4 ++++
+ security/selinux/ss/mls.c         | 6 ++++++
+ security/selinux/ss/policydb.c    | 9 +++++++++
+ security/selinux/ss/services.c    | 4 ++++
+ security/selinux/ss/sidtab.c      | 8 ++++++++
+ security/selinux/ss/symtab.c      | 5 +++++
+ security/selinux/status.c         | 4 ++++
+ 35 files changed, 180 insertions(+)
+
+diff --git a/arch/arm64/kernel/ptrace.c b/arch/arm64/kernel/ptrace.c
+index 8e7f8dedb..e5acf0d44 100644
+--- a/arch/arm64/kernel/ptrace.c
++++ b/arch/arm64/kernel/ptrace.c
+@@ -2530,3 +2530,7 @@ int valid_user_regs(struct user_pt_regs *regs, struct task_struct *task)
+ 	else
+ 		return valid_native_regs(regs);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(__tracepoint_sys_enter, "kernelsu");
+diff --git a/arch/arm64/mm/cache.S b/arch/arm64/mm/cache.S
+index 503567c86..da5ea2b06 100644
+--- a/arch/arm64/mm/cache.S
++++ b/arch/arm64/mm/cache.S
+@@ -195,3 +195,7 @@ SYM_FUNC_START(__pi_dcache_clean_pop)
+ 	ret
+ SYM_FUNC_END(__pi_dcache_clean_pop)
+ SYM_FUNC_ALIAS(dcache_clean_pop, __pi_dcache_clean_pop)
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(dcache_clean_inval_poc, "kernelsu")
+diff --git a/arch/arm64/mm/fixmap.c b/arch/arm64/mm/fixmap.c
+index c5c542579..f2443b69e 100644
+--- a/arch/arm64/mm/fixmap.c
++++ b/arch/arm64/mm/fixmap.c
+@@ -173,3 +173,7 @@ void *__init fixmap_remap_fdt(phys_addr_t dt_phys, int *size, pgprot_t prot)
+ 
+ 	return dt_virt;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(__set_fixmap, "kernelsu");
+diff --git a/arch/x86/mm/pgtable.c b/arch/x86/mm/pgtable.c
+index 612df76ec..30f6b2c10 100644
+--- a/arch/x86/mm/pgtable.c
++++ b/arch/x86/mm/pgtable.c
+@@ -834,3 +834,7 @@ void arch_check_zapped_pud(struct vm_area_struct *vma, pud_t pud)
+ 	/* See note in arch_check_zapped_pte() */
+ 	VM_WARN_ON_ONCE(!(vma->vm_flags & VM_SHADOW_STACK) && pud_shstk(pud));
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(native_set_fixmap, "kernelsu");
+diff --git a/fs/ext4/sysfs.c b/fs/ext4/sysfs.c
+index 3ec79a33d..715e9e765 100644
+--- a/fs/ext4/sysfs.c
++++ b/fs/ext4/sysfs.c
+@@ -654,3 +654,7 @@ void ext4_exit_sysfs(void)
+ 	ext4_proc_root = NULL;
+ }
+ 
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(ext4_unregister_sysfs, "kernelsu");
+diff --git a/fs/fs_struct.c b/fs/fs_struct.c
+index a0b40ad5e..bb8d4f24e 100644
+--- a/fs/fs_struct.c
++++ b/fs/fs_struct.c
+@@ -159,3 +159,7 @@ struct fs_struct init_fs = {
+ 	.seq		= __SEQLOCK_UNLOCKED(init_fs.seq),
+ 	.umask		= 0022,
+ };
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(set_fs_pwd, "kernelsu");
+diff --git a/fs/namespace.c b/fs/namespace.c
+index 34e0d14c4..9777ab387 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -6436,3 +6436,9 @@ static int __init init_fs_namespace_sysctls(void)
+ fs_initcall(init_fs_namespace_sysctls);
+ 
+ #endif /* CONFIG_SYSCTL */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(mntns_operations, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(path_mount, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(path_umount, "kernelsu");
+diff --git a/fs/nsfs.c b/fs/nsfs.c
+index 4dee1e728..935a28498 100644
+--- a/fs/nsfs.c
++++ b/fs/nsfs.c
+@@ -625,3 +625,7 @@ void __init nsfs_init(void)
+ 	nsfs_root_path.mnt = nsfs_mnt;
+ 	nsfs_root_path.dentry = nsfs_mnt->mnt_root;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(ns_get_path, "kernelsu");
+diff --git a/fs/open.c b/fs/open.c
+index 3d64372ec..ea9767481 100644
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1661,3 +1661,12 @@ int stream_open(struct inode *inode, struct file *filp)
+ }
+ 
+ EXPORT_SYMBOL(stream_open);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++#if defined(CONFIG_X86_64)
++EXPORT_SYMBOL_FOR_MODULES(__x64_sys_close, "kernelsu");
++#elif defined(CONFIG_ARM64)
++EXPORT_SYMBOL_FOR_MODULES(__arm64_sys_close, "kernelsu");
++#endif
++EXPORT_SYMBOL_FOR_MODULES(dentry_open_nonotify, "kernelsu");
+diff --git a/kernel/cred.c b/kernel/cred.c
+index dbf6b687d..0dc94f0fc 100644
+--- a/kernel/cred.c
++++ b/kernel/cred.c
+@@ -682,3 +682,7 @@ int set_create_files_as(struct cred *new, struct inode *inode)
+ 	return security_kernel_create_files_as(new, inode);
+ }
+ EXPORT_SYMBOL(set_create_files_as);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(set_cred_ucounts, "kernelsu");
+diff --git a/kernel/entry/syscall-common.c b/kernel/entry/syscall-common.c
+index dbc555193..2b0aad653 100644
+--- a/kernel/entry/syscall-common.c
++++ b/kernel/entry/syscall-common.c
+@@ -113,3 +113,7 @@ void syscall_exit_work(struct pt_regs *regs, unsigned long work)
+ 	if (step || work & SYSCALL_WORK_SYSCALL_TRACE)
+ 		ptrace_report_syscall_exit(regs, step);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(__tracepoint_sys_enter, "kernelsu");
+diff --git a/kernel/fork.c b/kernel/fork.c
+index bc6078b91..8031335df 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -3277,3 +3277,8 @@ static int __init init_fork_sysctl(void)
+ }
+ 
+ subsys_initcall(init_fork_sysctl);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(ksys_unshare, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(tasklist_lock, "kernelsu");
+diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
+index e0813ca94..b599698e7 100644
+--- a/kernel/kallsyms.c
++++ b/kernel/kallsyms.c
+@@ -933,3 +933,10 @@ static int __init kallsyms_init(void)
+ 	return 0;
+ }
+ device_initcall(kallsyms_init);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(kallsyms_lookup, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(kallsyms_lookup_name, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(kallsyms_lookup_size_offset, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(kallsyms_on_each_symbol, "kernelsu");
+diff --git a/kernel/nsproxy.c b/kernel/nsproxy.c
+index 6ce76a027..9a1a3120c 100644
+--- a/kernel/nsproxy.c
++++ b/kernel/nsproxy.c
+@@ -578,3 +578,11 @@ int __init nsproxy_cache_init(void)
+ 	nsproxy_cachep = KMEM_CACHE(nsproxy, SLAB_PANIC|SLAB_ACCOUNT);
+ 	return 0;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++#if defined(CONFIG_X86_64)
++EXPORT_SYMBOL_FOR_MODULES(__x64_sys_setns, "kernelsu");
++#elif defined(CONFIG_ARM64)
++EXPORT_SYMBOL_FOR_MODULES(__arm64_sys_setns, "kernelsu");
++#endif
+diff --git a/kernel/pid.c b/kernel/pid.c
+index 9dfc32739..e6e4f485e 100644
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -892,3 +892,9 @@ SYSCALL_DEFINE3(pidfd_getfd, int, pidfd, int, fd,
+ 
+ 	return pidfd_getfd(pid, fd);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(change_pid, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(find_task_by_vpid, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(free_pids, "kernelsu");
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+index 7fc3b3b13..f18412748 100644
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -2570,3 +2570,7 @@ int proc_pid_seccomp_cache(struct seq_file *m, struct pid_namespace *ns,
+ 	return 0;
+ }
+ #endif /* CONFIG_SECCOMP_CACHE_DEBUG */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(seccomp_filter_release, "kernelsu");
+diff --git a/kernel/sys.c b/kernel/sys.c
+index bc89bd133..9b42299e2 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -3037,3 +3037,7 @@ COMPAT_SYSCALL_DEFINE1(sysinfo, struct compat_sysinfo __user *, info)
+ 	return 0;
+ }
+ #endif /* CONFIG_COMPAT */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(uts_sem, "kernelsu");
+diff --git a/kernel/task_work.c b/kernel/task_work.c
+index 0f7519f8e..3d42bea3a 100644
+--- a/kernel/task_work.c
++++ b/kernel/task_work.c
+@@ -236,3 +236,7 @@ void task_work_run(void)
+ 		} while (work);
+ 	}
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(task_work_add, "kernelsu");
+diff --git a/kernel/user.c b/kernel/user.c
+index 016366591..51510e4d8 100644
+--- a/kernel/user.c
++++ b/kernel/user.c
+@@ -264,3 +264,7 @@ static int __init uid_cache_init(void)
+ 	return 0;
+ }
+ subsys_initcall(uid_cache_init);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(alloc_uid, "kernelsu");
+diff --git a/lib/is_single_threaded.c b/lib/is_single_threaded.c
+index 8c98b20bf..7fb18f465 100644
+--- a/lib/is_single_threaded.c
++++ b/lib/is_single_threaded.c
+@@ -52,3 +52,7 @@ bool current_is_single_threaded(void)
+ 
+ 	return ret;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(current_is_single_threaded, "kernelsu");
+diff --git a/mm/init-mm.c b/mm/init-mm.c
+index 4600e7605..0977e120d 100644
+--- a/mm/init-mm.c
++++ b/mm/init-mm.c
+@@ -56,3 +56,7 @@ void setup_initial_init_mm(void *start_code, void *end_code,
+ 	init_mm.end_data = (unsigned long)end_data;
+ 	init_mm.brk = (unsigned long)brk;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(init_mm, "kernelsu");
+diff --git a/mm/maccess.c b/mm/maccess.c
+index 486559d68..ccac571db 100644
+--- a/mm/maccess.c
++++ b/mm/maccess.c
+@@ -234,3 +234,8 @@ void __copy_overflow(int size, unsigned long count)
+ 	WARN(1, "Buffer overflow detected (%d < %lu)!\n", size, count);
+ }
+ EXPORT_SYMBOL(__copy_overflow);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(copy_to_kernel_nofault, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(strncpy_from_user_nofault, "kernelsu");
+diff --git a/security/selinux/avc.c b/security/selinux/avc.c
+index 9bc1ec8b7..78f36c4ae 100644
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -1209,3 +1209,8 @@ u32 avc_policy_seqno(void)
+ 	/* Writers hold notif_lock; readers only sample the sequence number. */
+ 	return READ_ONCE(selinux_avc.avc_cache.latest_notif);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(avc_has_perm, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(avc_ss_reset, "kernelsu");
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index 03ecfc6de..28e51574d 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -7985,3 +7985,8 @@ static int __init selinux_nf_ip_init(void)
+ }
+ __initcall(selinux_nf_ip_init);
+ #endif /* CONFIG_NETFILTER */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(selinux_blob_sizes, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(selinux_state, "kernelsu");
+diff --git a/security/selinux/netlink.c b/security/selinux/netlink.c
+index 1760aee71..b9dcfbe88 100644
+--- a/security/selinux/netlink.c
++++ b/security/selinux/netlink.c
+@@ -119,3 +119,7 @@ static int __init selnl_init(void)
+ }
+ 
+ __initcall(selnl_init);
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(selnl_notify_policyload, "kernelsu");
+diff --git a/security/selinux/ss/avtab.c b/security/selinux/ss/avtab.c
+index 33556922f..d24e963e4 100644
+--- a/security/selinux/ss/avtab.c
++++ b/security/selinux/ss/avtab.c
+@@ -637,3 +637,11 @@ void __init avtab_cache_init(void)
+ 	avtab_node_cachep = KMEM_CACHE(avtab_node, SLAB_PANIC);
+ 	avtab_xperms_cachep = KMEM_CACHE(avtab_extended_perms, SLAB_PANIC);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(avtab_alloc, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(avtab_destroy, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(avtab_insert_nonunique, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(avtab_search_node, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(avtab_search_node_next, "kernelsu");
+diff --git a/security/selinux/ss/conditional.c b/security/selinux/ss/conditional.c
+index 280dc57df..e3f3d631e 100644
+--- a/security/selinux/ss/conditional.c
++++ b/security/selinux/ss/conditional.c
+@@ -747,3 +747,7 @@ int cond_policydb_dup(struct policydb *new, const struct policydb *orig)
+ 
+ 	return 0;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(cond_compute_av, "kernelsu");
+diff --git a/security/selinux/ss/ebitmap.c b/security/selinux/ss/ebitmap.c
+index 43bc19e21..abbf99c4a 100644
+--- a/security/selinux/ss/ebitmap.c
++++ b/security/selinux/ss/ebitmap.c
+@@ -574,3 +574,11 @@ void __init ebitmap_cache_init(void)
+ {
+ 	ebitmap_node_cachep = KMEM_CACHE(ebitmap_node, SLAB_PANIC);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(ebitmap_contains, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(ebitmap_destroy, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(ebitmap_equal, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(ebitmap_get_bit, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(ebitmap_set_bit, "kernelsu");
+diff --git a/security/selinux/ss/hashtab.c b/security/selinux/ss/hashtab.c
+index 1382eb3bf..15ca2cfeb 100644
+--- a/security/selinux/ss/hashtab.c
++++ b/security/selinux/ss/hashtab.c
+@@ -197,3 +197,7 @@ void __init hashtab_cache_init(void)
+ {
+ 	hashtab_node_cachep = KMEM_CACHE(hashtab_node, SLAB_PANIC);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(__hashtab_insert, "kernelsu");
+diff --git a/security/selinux/ss/mls.c b/security/selinux/ss/mls.c
+index a6e49269f..5b4bcb3ba 100644
+--- a/security/selinux/ss/mls.c
++++ b/security/selinux/ss/mls.c
+@@ -643,3 +643,9 @@ int mls_import_netlbl_cat(struct policydb *p, struct context *context,
+ 	return rc;
+ }
+ #endif /* CONFIG_NETLABEL */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(mls_compute_context_len, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(mls_context_to_sid, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(mls_sid_to_context, "kernelsu");
+diff --git a/security/selinux/ss/policydb.c b/security/selinux/ss/policydb.c
+index 483d7d546..c01a7a691 100644
+--- a/security/selinux/ss/policydb.c
++++ b/security/selinux/ss/policydb.c
+@@ -4004,3 +4004,12 @@ int policydb_write(struct policydb *p, struct policy_file *fp)
+ 
+ 	return 0;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(policydb_context_isvalid, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(policydb_destroy, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(policydb_filenametr_search, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(policydb_load_isids, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(policydb_read, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(policydb_write, "kernelsu");
+diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
+index fb1500253..8fa52ac9c 100644
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -3969,3 +3969,7 @@ int security_read_state_kernel(void **data, size_t *len)
+ 	}
+ 	return err;
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(security_bounded_transition, "kernelsu");
+diff --git a/security/selinux/ss/sidtab.c b/security/selinux/ss/sidtab.c
+index 59f8c0915..7d41d5fd3 100644
+--- a/security/selinux/ss/sidtab.c
++++ b/security/selinux/ss/sidtab.c
+@@ -636,3 +636,11 @@ int sidtab_sid2str_get(struct sidtab *s, struct sidtab_entry *entry, char **out,
+ }
+ 
+ #endif /* CONFIG_SECURITY_SELINUX_SID2STR_CACHE_SIZE > 0 */
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(sidtab_context_to_sid, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(sidtab_destroy, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(sidtab_search_entry, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(sidtab_sid2str_get, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(sidtab_sid2str_put, "kernelsu");
+diff --git a/security/selinux/ss/symtab.c b/security/selinux/ss/symtab.c
+index 832660fd8..bc7954920 100644
+--- a/security/selinux/ss/symtab.c
++++ b/security/selinux/ss/symtab.c
+@@ -54,3 +54,8 @@ void *symtab_search(struct symtab *s, const char *name)
+ {
+ 	return hashtab_search(&s->table, name, symtab_key_params);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(symtab_insert, "kernelsu");
++EXPORT_SYMBOL_FOR_MODULES(symtab_search, "kernelsu");
+diff --git a/security/selinux/status.c b/security/selinux/status.c
+index dffca22ce..eb8c16900 100644
+--- a/security/selinux/status.c
++++ b/security/selinux/status.c
+@@ -120,3 +120,7 @@ void selinux_status_update_policyload(u32 seqno)
+ 	}
+ 	mutex_unlock(&selinux_state.status_lock);
+ }
++
++/* WSA-Rust: for the optional KernelSU-Next module only (android/tools/kernel/kernelsu). */
++#include <linux/export.h>
++EXPORT_SYMBOL_FOR_MODULES(selinux_status_update_policyload, "kernelsu");

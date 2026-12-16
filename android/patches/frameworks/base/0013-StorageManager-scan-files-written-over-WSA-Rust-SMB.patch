@@ -1,0 +1,95 @@
+StorageManager: scan files written over WSA-Rust's SMB drive into MediaStore.
+
+The kernel's SMB server (ksmbd, device/wsa/wsa_x86_64/smb) writes directly to
+/data/media/0, bypassing MediaProvider's FUSE, so photos and files copied from
+Windows did not appear in Gallery until a rescan. wsa-smbd now watches
+/data/media/0 with inotify while the drive is on and sends paths touched during
+SMB traffic over /dev/socket/wsa_smbd. After boot completes, StorageManagerService
+starts a background reader that calls MediaStore.scanFile on each path so newly
+written, renamed and deleted files show up in Gallery and file pickers at once.
+
+diff --git a/services/core/java/com/android/server/StorageManagerService.java b/services/core/java/com/android/server/StorageManagerService.java
+--- a/services/core/java/com/android/server/StorageManagerService.java
++++ b/services/core/java/com/android/server/StorageManagerService.java
+@@ -2190,6 +2190,7 @@
+     private void bootCompleted() {
+         mBootCompleted = true;
+         mHandler.obtainMessage(H_BOOT_COMPLETED).sendToTarget();
++        WsaSmbMediaScanner.start(mContext);
+     }
+ 
+     private void handleBootCompleted() {
+diff --git a/services/core/java/com/android/server/WsaSmbMediaScanner.java b/services/core/java/com/android/server/WsaSmbMediaScanner.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/WsaSmbMediaScanner.java
+@@ -0,0 +1,69 @@
++// WSA-Next © 2026 Marek Wesołowski - wesmar
++package com.android.server;
++
++import android.content.Context;
++import android.net.LocalSocket;
++import android.net.LocalSocketAddress;
++import android.os.Process;
++import android.os.SystemClock;
++import android.provider.MediaStore;
++import android.util.Slog;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++/**
++ * WSA-Rust: reads paths modified over the SMB drive (device/wsa/wsa_x86_64/smb) from
++ * /dev/socket/wsa_smbd and asks MediaProvider to scan each one into MediaStore.
++ */
++final class WsaSmbMediaScanner {
++    private static final String TAG = "WsaSmbMediaScanner";
++    private static final String SOCKET = "wsa_smbd";
++    private static final String PREFIX = "/storage/emulated/0/";
++    private static final AtomicBoolean sStarted = new AtomicBoolean();
++
++    private WsaSmbMediaScanner() {}
++
++    static void start(Context context) {
++        if (!sStarted.compareAndSet(false, true)) return;
++        final Thread thread = new Thread(() -> run(context), TAG);
++        thread.setDaemon(true);
++        thread.start();
++    }
++
++    private static void run(Context context) {
++        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
++        for (;;) {
++            long retryMs = 2_000;
++            try (LocalSocket socket = new LocalSocket()) {
++                socket.connect(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.RESERVED));
++                final BufferedReader reader = new BufferedReader(
++                        new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
++                String line;
++                while ((line = reader.readLine()) != null) {
++                    if (!isScannable(line)) continue;
++                    try {
++                        MediaStore.scanFile(context.getContentResolver(), new File(line));
++                    } catch (Exception e) {
++                        Slog.w(TAG, "Cannot scan " + line, e);
++                    }
++                }
++            } catch (IOException e) {
++                // wsa-smbd is not running (init makes its socket when it starts): look less often
++                if (!new File("/dev/socket/" + SOCKET).exists()) retryMs = 10_000;
++            }
++            // Also after wsa-smbd closed the connection cleanly (end of file): never reconnect in a
++            // tight loop.
++            SystemClock.sleep(retryMs);
++        }
++    }
++
++    /** A path below the user's storage, as wsa-smbd sends them (and nothing that climbs out of it). */
++    private static boolean isScannable(String line) {
++        return line.startsWith(PREFIX) && !line.contains("/../") && !line.endsWith("/..");
++    }
++}

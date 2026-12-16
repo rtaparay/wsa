@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// What the modules of WSA-Rust's Rust daemons share (README.md).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+rust_defaults {
+    name: "wsa_rust_daemon_base_defaults",
+    edition: "2021",
+    // The switch: WSA_RUST_DAEMONS in wsa_x86_64/wsa_common.mk. The C++ modules have the opposite.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: true,
+        default: false,
+    }),
+    rustlibs: [
+        "liblog_rust",
+        "libwsa_guest",
+        "libwsa_proto",
+    ],
+}
+
+// A daemon: module "<name>_rust", installed under the C++ one's name (stem) and path.
+rust_defaults {
+    name: "wsa_rust_daemon_defaults",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+    system_ext_specific: true,
+    // Crates and libstd go into the daemon: no Rust libraries of ours in /system.
+    prefer_rlib: true,
+    shared_libs: ["liblog"],
+}
+
+// The daemons' unit tests, on the build machine: `m <name>_rust_test`.
+rust_defaults {
+    name: "wsa_rust_daemon_test_defaults",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+}

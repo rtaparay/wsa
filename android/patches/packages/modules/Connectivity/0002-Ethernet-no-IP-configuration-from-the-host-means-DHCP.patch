@@ -1,0 +1,41 @@
+Ethernet: on a PC host, an update without an IP configuration means DHCP.
+
+Windows Subsystem for Android's SystemApp sets eth0 to the static address the host gives it
+while the host routes Android through NAT, and sends no IP configuration while the host
+mirrors its own network into eth0 (WSA's local network access), where eth0 gets the host's
+address by DHCP. Android 15 keeps the stored configuration when none is given, so the NAT
+address stayed on eth0 in the mirrored network and Android had no connection (#26). For
+FEATURE_PC devices, such a request (Ethernet and Wi-Fi transports, see 0001) now resets
+eth0 to DHCP.
+
+diff --git a/service-t/src/com/android/server/ethernet/EthernetServiceImpl.java b/service-t/src/com/android/server/ethernet/EthernetServiceImpl.java
+index 44c379e..04e544e 100644
+--- a/service-t/src/com/android/server/ethernet/EthernetServiceImpl.java
++++ b/service-t/src/com/android/server/ethernet/EthernetServiceImpl.java
+@@ -297,7 +297,25 @@ public class EthernetServiceImpl extends IEthernetManager.Stub {
+         }
+ 
+         mTracker.updateConfiguration(
+-                iface, request.getIpConfiguration(), nc, new EthernetCallback(cb));
++                iface, hostIpConfiguration(request.getIpConfiguration(), nc),
++                nc, new EthernetCallback(cb));
++    }
++
++    /**
++     * Windows Subsystem for Android sets eth0 to the static address the host gives it while
++     * the host routes Android through NAT, and leaves the address out when the host mirrors its
++     * own network into eth0 (local network access), where eth0 gets the host's address by DHCP.
++     * A missing IP configuration would keep the stored NAT address, which has no route in the
++     * mirrored network: on a PC host, a request that sets the host's transports (Ethernet and
++     * Wi-Fi, see isPcDevice()) without an IP configuration means DHCP.
++     */
++    private IpConfiguration hostIpConfiguration(@Nullable final IpConfiguration ipConfig,
++            @Nullable final NetworkCapabilities nc) {
++        if (ipConfig != null || nc == null || !isPcDevice()
++                || !nc.hasTransport(TRANSPORT_ETHERNET) || !nc.hasTransport(TRANSPORT_WIFI)) {
++            return ipConfig;
++        }
++        return new IpConfiguration();  // IpAssignment UNASSIGNED: DHCP
+     }
+ 
+     @Override

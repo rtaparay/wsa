@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for checks and tests on a workstation (../../../common/rust/README.md): AOSP builds the
+# library with Soong (../Android.bp), without Cargo.
+[package]
+name = "ndk-translation-proxy-webview-plat-support"
+description = "ndk_translation's proxy for libwebviewchromium_plat_support.so"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "ndk_translation_proxy_libwebviewchromium_plat_support"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+# Not part of the repository's root workspace.
+[workspace]
+
+# As Soong builds for the device; without std there is nothing to unwind with.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

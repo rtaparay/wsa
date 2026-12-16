@@ -1,0 +1,58 @@
+[package]
+name = "wsa-biometrics"
+description = "Windows Hello for Android: the fingerprint bridge (WSFP), the root confirmation bridge (WSEV) and Android's locked start (WSLK)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# Wire formats of WSFP (hello), WSEV (elevation) and WSLK (lock).
+wsa-proto = { path = "../wsa-proto" }
+# Hyper-V sockets, Guest::Serve, StopSource / StopToken.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# Settings (HKCU\Software\KVC\WSA), COM apartments, elevation, the executable's path, SHA-256.
+wsa-win = { path = "../wsa-win" }
+# The product's name, the shared log, the root modes' verified APKs, stopping WSA.
+wsa-core = { path = "../wsa-core" }
+# The Duplex stream the sessions run on (a Hyper-V socket, or TCP loopback in the tests).
+wsa-bridges = { path = "../wsa-bridges" }
+# IDS_* ids and the catalog of the user's language.
+wsa-lang = { path = "../wsa-lang" }
+# format_bytes of the download progress (the command line).
+wsa-net = { path = "../wsa-net" }
+windows-sys = { workspace = true, features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Services",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# WinRT: UserConsentVerifier and IUserConsentVerifierInterop (a dialog owned by a window).
+windows = { workspace = true, features = [
+  "Foundation",
+  "Security_Credentials_UI",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_WinRT",
+] }
+windows-core = { workspace = true }
+
+[lints]
+workspace = true

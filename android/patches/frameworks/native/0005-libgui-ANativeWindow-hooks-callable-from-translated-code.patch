@@ -1,0 +1,168 @@
+diff --git a/libs/gui/Surface.cpp b/libs/gui/Surface.cpp
+index e41f9bb..1667249 100644
+--- a/libs/gui/Surface.cpp
++++ b/libs/gui/Surface.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <gui/Surface.h>
+ 
++#include <atomic>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
+@@ -27,6 +28,7 @@
+ #include <mutex>
+ #include <thread>
+ 
++#include <dlfcn.h>
+ #include <inttypes.h>
+ 
+ #include <android/gui/DisplayStatInfo.h>
+@@ -75,6 +77,136 @@ bool isInterceptorRegistrationOp(int op) {
+             op == NATIVE_WINDOW_SET_QUERY_INTERCEPTOR;
+ }
+ 
++#if defined(__x86_64__)
++// WSA: arm64 apps run on x86_64 through Google's translator (ndk_translation). Every ANativeWindow
++// such an app gets (ANativeWindow_fromSurface, AImageReader, MediaCodec) is a Surface whose function
++// pointers, set here, are x86_64 code. Libraries built against the platform headers call them
++// directly: the inline helpers of <system/window.h> do (native_window_set_buffers_geometry(),
++// native_window_dequeue_buffer_and_wait() and others). The translator enters only host code it has
++// been told about, so such a call jumped into code that translated code may not execute and died
++// with SEGV_ACCERR. Video players that manage their window's buffers themselves crashed, showed a
++// black video area, or froze on their first frame or cover image while the sound played on (when
++// their own crash handler caught the signal and hung). The hooks are now registered with the
++// translator the first time a Surface is created in a process whose native bridge is initialized.
++struct BerberisThreadState;
++using BerberisMarshal = void (*)(const void* callee, BerberisThreadState* state);
++using BerberisMakeTrampolineCallable = void (*)(unsigned long pc, bool isHostFunction,
++                                               BerberisMarshal marshal, const void* callee,
++                                               const char* name);
++
++// The guest state begins with the registers x0 to x30; the result goes back into x0.
++uint64_t* guestRegisters(BerberisThreadState* state) {
++    return reinterpret_cast<uint64_t*>(state);
++}
++
++// Every hook takes integers and pointers only, eight at most.
++void callHook(const void* callee, BerberisThreadState* state) {
++    using Hook = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
++                              uint64_t, uint64_t);
++    uint64_t* x = guestRegisters(state);
++    x[0] = reinterpret_cast<Hook>(const_cast<void*>(callee))(x[0], x[1], x[2], x[3], x[4], x[5],
++                                                             x[6], x[7]);
++}
++
++// perform() is variadic. Most operations pass integers and pointers, which the guest has in x2 to
++// x7. Some cannot be passed on from there: a double (frame rate), a structure by value (frame
++// timeline info), more than six arguments (frame timestamps) and interceptors, which are guest
++// functions the host would call. Those fail as an unknown operation does.
++bool isPerformOpPassable(int op) {
++    return !isInterceptorRegistrationOp(op) && op != NATIVE_WINDOW_SET_FRAME_RATE &&
++            op != NATIVE_WINDOW_SET_FRAME_TIMELINE_INFO &&
++            op != NATIVE_WINDOW_GET_FRAME_TIMESTAMPS;
++}
++
++void callPerformHook(const void* callee, BerberisThreadState* state) {
++    uint64_t* x = guestRegisters(state);
++    if (!isPerformOpPassable(static_cast<int>(x[1]))) {
++        x[0] = static_cast<uint32_t>(NAME_NOT_FOUND);
++        return;
++    }
++    using PerformHook = int (*)(uint64_t, int, ...);
++    x[0] = static_cast<uint32_t>(reinterpret_cast<PerformHook>(const_cast<void*>(callee))(x[0], static_cast<int>(x[1]), x[2], x[3], x[4], x[5], x[6], x[7]));
++}
++
++struct TranslatorApi {
++    bool (*nativeBridgeInitialized)() = nullptr;
++    BerberisMakeTrampolineCallable makeTrampolineCallable = nullptr;
++};
++
++// Zygote loads both libraries, so every app process has them. The translator runs guest code only
++// where the native bridge was initialized for the app; another native bridge (Houdini) has no
++// MakeTrampolineCallable.
++const TranslatorApi& translatorApi() {
++    static const TranslatorApi api = [] {
++        TranslatorApi result;
++        if (void* nativeBridge = dlopen("libnativebridge.so", RTLD_NOW | RTLD_NOLOAD)) {
++            result.nativeBridgeInitialized = reinterpret_cast<bool (*)()>(
++                    dlsym(nativeBridge, "NativeBridgeInitialized"));
++        }
++        if (void* translator = dlopen("libndk_translation.so", RTLD_NOW | RTLD_NOLOAD)) {
++            result.makeTrampolineCallable = reinterpret_cast<BerberisMakeTrampolineCallable>(
++                    dlsym(translator,
++                          "_ZN8berberis22MakeTrampolineCallableEmbPFvPKvPNS_11ThreadStateEES1_"
++                          "PKc"));
++        }
++        return result;
++    }();
++    return api;
++}
++
++void makeHooksCallableFromTranslatedCode(const ANativeWindow* window) {
++    static std::atomic<bool> registered = false;
++    if (registered.load(std::memory_order_acquire)) {
++        return;
++    }
++    const TranslatorApi& api = translatorApi();
++    if (api.makeTrampolineCallable == nullptr || api.nativeBridgeInitialized == nullptr ||
++        !api.nativeBridgeInitialized()) {
++        return;
++    }
++    static std::mutex mutex;
++    std::lock_guard<std::mutex> lock(mutex);
++    if (registered.load(std::memory_order_relaxed)) {
++        return;
++    }
++    // The same functions serve every Surface: registering those of the first one is enough.
++    const struct {
++        const void* hook;
++        BerberisMarshal marshal;
++        const char* name;
++    } hooks[] = {
++            {reinterpret_cast<const void*>(window->common.incRef), callHook,
++             "ANativeWindow::incRef"},
++            {reinterpret_cast<const void*>(window->common.decRef), callHook,
++             "ANativeWindow::decRef"},
++            {reinterpret_cast<const void*>(window->setSwapInterval), callHook,
++             "ANativeWindow::setSwapInterval"},
++            {reinterpret_cast<const void*>(window->dequeueBuffer_DEPRECATED), callHook,
++             "ANativeWindow::dequeueBuffer_DEPRECATED"},
++            {reinterpret_cast<const void*>(window->lockBuffer_DEPRECATED), callHook,
++             "ANativeWindow::lockBuffer_DEPRECATED"},
++            {reinterpret_cast<const void*>(window->queueBuffer_DEPRECATED), callHook,
++             "ANativeWindow::queueBuffer_DEPRECATED"},
++            {reinterpret_cast<const void*>(window->query), callHook, "ANativeWindow::query"},
++            {reinterpret_cast<const void*>(window->perform), callPerformHook,
++             "ANativeWindow::perform"},
++            {reinterpret_cast<const void*>(window->cancelBuffer_DEPRECATED), callHook,
++             "ANativeWindow::cancelBuffer_DEPRECATED"},
++            {reinterpret_cast<const void*>(window->dequeueBuffer), callHook,
++             "ANativeWindow::dequeueBuffer"},
++            {reinterpret_cast<const void*>(window->queueBuffer), callHook,
++             "ANativeWindow::queueBuffer"},
++            {reinterpret_cast<const void*>(window->cancelBuffer), callHook,
++             "ANativeWindow::cancelBuffer"},
++    };
++    for (const auto& entry : hooks) {
++        api.makeTrampolineCallable(reinterpret_cast<unsigned long>(entry.hook), true,
++                                   entry.marshal, entry.hook, entry.name);
++    }
++    registered.store(true, std::memory_order_release);
++}
++#endif // defined(__x86_64__)
++
+ } // namespace
+ 
+ #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_PLATFORM_API_IMPROVEMENTS)
+@@ -124,6 +256,10 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
+     ANativeWindow::lockBuffer_DEPRECATED    = hook_lockBuffer_DEPRECATED;
+     ANativeWindow::queueBuffer_DEPRECATED   = hook_queueBuffer_DEPRECATED;
+ 
++#if defined(__x86_64__)
++    makeHooksCallableFromTranslatedCode(this);
++#endif
++
+     const_cast<int&>(ANativeWindow::minSwapInterval) = 0;
+     const_cast<int&>(ANativeWindow::maxSwapInterval) = 1;
+ 

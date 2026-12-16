@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// System calls and stream helpers shared by WSA-Rust's Rust daemons (../README.md): vsock, init's
+// control sockets, poll, system properties, uinput and logcat. The unsafe code the daemons share
+// lives here. Everything but the system properties also builds for the host, for the daemons'
+// rust_test_host modules.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Only as an rlib: the daemons link it statically.
+rust_library_rlib {
+    name: "libwsa_guest",
+    crate_name: "wsa_guest",
+    srcs: ["src/lib.rs"],
+    edition: "2021",
+    host_supported: true,
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: true,
+        default: false,
+    }),
+    rustlibs: [
+        "liblibc",
+        "liblog_rust",
+    ],
+    target: {
+        android: {
+            shared_libs: ["liblog"],
+        },
+    },
+}
+
+rust_test_host {
+    name: "libwsa_guest_test",
+    crate_name: "wsa_guest_test",
+    srcs: ["src/lib.rs"],
+    edition: "2021",
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: true,
+        default: false,
+    }),
+    rustlibs: [
+        "liblibc",
+        "liblog_rust",
+    ],
+}

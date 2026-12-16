@@ -1,0 +1,18 @@
+# Test root CA of WSA-Rust's Rust build (docs/firma-codigo.md, section 4.6). Test only.
+[req]
+distinguished_name = dn
+prompt             = no
+x509_extensions    = v3_root
+
+[dn]
+CN = WSA Rust Test Root CA (OpenSSL)
+O  = Pruebas locales
+
+[v3_root]
+# A CA that may sign end certificates only (no intermediate CAs).
+basicConstraints     = critical, CA:TRUE, pathlen:0
+keyUsage             = critical, keyCertSign, cRLSign, digitalSignature
+# Windows intersects the EKUs along the chain: certificates issued by this root are valid for
+# code signing only, never as web server or client certificates, even if root.key leaked.
+extendedKeyUsage     = codeSigning
+subjectKeyIdentifier = hash

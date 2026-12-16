@@ -1,0 +1,13 @@
+# The modules are built with the kernel and come from the same signed system_ext as this service.
+# Load them synchronously, outside the importer domain. Only attach needs a change of ownership.
+on post-fs
+    exec u:r:modprobe:s0 root root -- /system/bin/insmod /system_ext/etc/usbip/usbip-core.ko
+    exec u:r:modprobe:s0 root root -- /system/bin/insmod /system_ext/etc/usbip/vhci-hcd.ko
+    chown system system /sys/devices/platform/vhci_hcd.0/attach
+    chmod 0200 /sys/devices/platform/vhci_hcd.0/attach
+
+service wsa-usb /system_ext/bin/wsa-usb
+    class main
+    user system
+    group system
+    capabilities

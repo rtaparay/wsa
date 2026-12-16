@@ -1,0 +1,15 @@
+# Code signing certificate issued by the test root (docs/firma-codigo.md, section 4.6). Test only.
+[req]
+distinguished_name = dn
+prompt             = no
+
+[dn]
+CN = WSA Rust Test Signing (OpenSSL)
+O  = Pruebas locales
+
+[v3_leaf]
+basicConstraints       = critical, CA:FALSE
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = codeSigning
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid

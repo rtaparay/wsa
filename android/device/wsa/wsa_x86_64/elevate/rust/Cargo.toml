@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for `cargo check` / `clippy` / `test` on a workstation: AOSP builds these modules with Soong
+# (../Android.bp), without Cargo. The versions are the ones of external/rust/android-crates-io in
+# android-15.0.0_r36; AOSP's rustc there is 1.81.0.
+[package]
+name = "wsa-elevate"
+description = "Root for Android apps, confirmed on Windows (Rust port of device/wsa/wsa_x86_64/elevate)"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "wsa_elevate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wsa-elevated"
+path = "src/bin/elevated.rs"
+test = false
+
+[[bin]]
+name = "wsa-elevate-exec"
+path = "src/bin/exec/main.rs"
+
+# Installed as /system_ext/bin/0 (Soong: stem "0").
+[[bin]]
+name = "wsa-zero"
+path = "src/bin/zero.rs"
+test = false
+
+[features]
+# What the NDK does not have: libbinder_rs and librusqlite (src/bin/exec/platform.rs). Soong always
+# sets it.
+platform = []
+
+[dependencies]
+wsa-proto = { path = "../../../../../../crates/wsa-proto" }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "=0.2.161"
+log = { version = "=0.4.22", features = ["std"] }
+wsa-guest = { path = "../../../common/rust/wsa-guest" }
+
+# Not part of the repository's root workspace.
+[workspace]
+
+# Close to what Soong does.
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

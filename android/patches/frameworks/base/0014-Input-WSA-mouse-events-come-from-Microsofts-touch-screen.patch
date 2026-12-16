@@ -1,0 +1,143 @@
+Input: WSA's mouse events come from Microsoft's touch screen.
+
+WSA's input bridge, com.microsoft.windows.userapp, turns the Windows mouse into pointer events
+that it injects: touches for the buttons, hover from the touch screen or the mouse, the wheel.
+Since Android 13 the dispatcher gives every injected event the device id of no device
+(VIRTUAL_KEYBOARD, -1). Apps that take input only from a real device ignore such touches:
+WhatsApp Business took no click on its registration screens, while the same tap sent through a
+touch screen device worked at once. The VM has one that nothing uses, Microsoft's
+virtual_touchscreen (045e:0300).
+
+All of the bridge's pointer events get that device's id, so that they stay one device as they
+were before (two devices in one window cancel each other's gestures), and a policy flag,
+0x10000000, which the dispatcher patch (frameworks/native) honours by keeping the id. Every
+other injector (adb input, UI automation, accessibility), every key and every other source
+still gets VIRTUAL_KEYBOARD. The event is copied through a parcel, the only way to change the id
+of a MotionEvent here; the copy is used only if the parcel has the layout this was written for.
+
+diff --git a/services/core/java/com/android/server/input/InputManagerService.java b/services/core/java/com/android/server/input/InputManagerService.java
+index aee5e7f..abacc50 100644
+--- a/services/core/java/com/android/server/input/InputManagerService.java
++++ b/services/core/java/com/android/server/input/InputManagerService.java
+@@ -88,6 +88,7 @@ import android.os.InputEventInjectionResult;
+ import android.os.InputEventInjectionSync;
+ import android.os.Looper;
+ import android.os.Message;
++import android.os.Parcel;
+ import android.os.Process;
+ import android.os.RemoteCallbackList;
+ import android.os.RemoteException;
+@@ -117,6 +118,7 @@ import android.view.InputEvent;
+ import android.view.InputMonitor;
+ import android.view.KeyCharacterMap;
+ import android.view.KeyEvent;
++import android.view.MotionEvent;
+ import android.view.PointerIcon;
+ import android.view.Surface;
+ import android.view.SurfaceControl;
+@@ -966,14 +968,21 @@ public class InputManagerService extends IInputManager.Stub
+         }
+ 
+         final int pid = Binder.getCallingPid();
++        final int callingUid = Binder.getCallingUid();
+         final long ident = Binder.clearCallingIdentity();
+         final boolean injectIntoUid = targetUid != Process.INVALID_UID;
+         final int result;
++        MotionEvent wsaTouch = null;
+         try {
+-            result = mNative.injectInputEvent(event, injectIntoUid,
++            wsaTouch = wsaInputBridgeTouch(event, callingUid);
++            result = mNative.injectInputEvent(wsaTouch != null ? wsaTouch : event, injectIntoUid,
+                     targetUid, mode, INJECTION_TIMEOUT_MILLIS,
+-                    WindowManagerPolicy.FLAG_DISABLE_KEY_REPEAT);
++                    WindowManagerPolicy.FLAG_DISABLE_KEY_REPEAT
++                            | (wsaTouch != null ? WSA_POLICY_FLAG_KEEP_DEVICE_ID : 0));
+         } finally {
++            if (wsaTouch != null) {
++                wsaTouch.recycle();
++            }
+             Binder.restoreCallingIdentity(ident);
+         }
+         switch (result) {
+@@ -998,6 +1007,81 @@ public class InputManagerService extends IInputManager.Stub
+         }
+     }
+ 
++    // WSA-Rust: WSA's input bridge, com.microsoft.windows.userapp, turns the Windows mouse into
++    // injected touches, and the dispatcher gives every injected event the device id of no device
++    // (KeyCharacterMap.VIRTUAL_KEYBOARD). Apps that take input only from a device ignore them:
++    // WhatsApp Business took no click at registration. The bridge's pointer events get the id of
++    // Microsoft's own touch screen in the VM (virtual_touchscreen, 045e:0300), which sends nothing
++    // itself, and a policy flag that makes the dispatcher keep it. Nothing else changes: other
++    // injectors, keys and every non-pointer source still get VIRTUAL_KEYBOARD.
++    private static final String WSA_INPUT_BRIDGE = "com.microsoft.windows.userapp";
++    private static final int WSA_TOUCHSCREEN_VENDOR = 0x045e;
++    private static final int WSA_TOUCHSCREEN_PRODUCT = 0x0300;
++    // Read by InputDispatcher::injectInputEvent (frameworks/native WSA-Rust patch).
++    private static final int WSA_POLICY_FLAG_KEEP_DEVICE_ID = 0x10000000;
++    // A parceled MotionEvent: its token, pointer count, sample count and id, then the device id.
++    private static final int WSA_PARCEL_DEVICE_ID_POSITION = 16;
++    private static final int WSA_UID_UNRESOLVED = -2;
++    private volatile int mWsaInputBridgeUid = WSA_UID_UNRESOLVED;
++
++    /** The bridge's pointer event with the touch screen's device id, or null for any other. */
++    private MotionEvent wsaInputBridgeTouch(InputEvent event, int callingUid) {
++        // Every pointer event of the bridge (touches, hover from the touch screen or the mouse, the
++        // wheel) gets the same device, as they all had the same one before: two devices in one
++        // window would cancel each other's gestures. Whatever device id the bridge gave its event,
++        // the dispatcher would replace it.
++        if (!(event instanceof MotionEvent motion)
++                || !motion.isFromSource(InputDevice.SOURCE_CLASS_POINTER)
++                || UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return null;
++        }
++        int bridgeUid = mWsaInputBridgeUid;
++        if (bridgeUid == WSA_UID_UNRESOLVED) {
++            try {
++                bridgeUid = mContext.getPackageManager().getPackageUid(WSA_INPUT_BRIDGE, 0);
++            } catch (PackageManager.NameNotFoundException e) {
++                bridgeUid = Process.INVALID_UID;
++            }
++            mWsaInputBridgeUid = bridgeUid;
++        }
++        if (callingUid != bridgeUid) {
++            return null;
++        }
++        int deviceId = -1;
++        synchronized (mInputDevicesLock) {
++            for (InputDevice device : mInputDevices) {
++                if (device.getVendorId() == WSA_TOUCHSCREEN_VENDOR
++                        && device.getProductId() == WSA_TOUCHSCREEN_PRODUCT
++                        && device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)) {
++                    deviceId = device.getId();
++                    break;
++                }
++            }
++        }
++        if (deviceId < 0) {
++            return null;
++        }
++        final Parcel parcel = Parcel.obtain();
++        try {
++            motion.writeToParcel(parcel, 0);
++            parcel.setDataPosition(WSA_PARCEL_DEVICE_ID_POSITION);
++            if (parcel.readInt() != motion.getDeviceId()) {
++                return null;  // not the layout this was written for: leave the event as it is
++            }
++            parcel.setDataPosition(WSA_PARCEL_DEVICE_ID_POSITION);
++            parcel.writeInt(deviceId);
++            parcel.setDataPosition(0);
++            final MotionEvent touch = MotionEvent.CREATOR.createFromParcel(parcel);
++            if (touch.getDeviceId() != deviceId) {
++                touch.recycle();
++                return null;
++            }
++            return touch;
++        } finally {
++            parcel.recycle();
++        }
++    }
++
+     @Override // Binder call
+     public VerifiedInputEvent verifyInputEvent(InputEvent event) {
+         Objects.requireNonNull(event, "event must not be null");

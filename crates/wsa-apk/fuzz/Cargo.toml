@@ -1,0 +1,42 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# cargo-fuzz targets for wsa-apk's parsers (libFuzzer; nightly). Not part of the root workspace
+# and not built in CI. Run from this folder:
+#   cargo +nightly fuzz run zip
+#   cargo +nightly fuzz run axml
+#   cargo +nightly fuzz run bundle
+[package]
+name = "wsa-apk-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+wsa-apk = { path = ".." }
+
+# Its own workspace, so the root workspace neither builds nor locks it.
+[workspace]
+
+[[bin]]
+name = "zip"
+path = "fuzz_targets/zip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "axml"
+path = "fuzz_targets/axml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+test = false
+doc = false
+bench = false

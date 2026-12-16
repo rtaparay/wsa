@@ -1,0 +1,140 @@
+WifiManager reports the Windows host's Wi-Fi while WSA-Rust bridges it.
+
+WSA's VM has no Wi-Fi adapter (its network is eth0), so Wi-Fi stayed disabled and apps that
+check WifiManager before they go online, or read the SSID to set up a device, stopped there.
+While wsa-wifi (device/wsa/wsa_x86_64/wifi) publishes the connection WSA-Rust.exe reads from
+Windows' WlanApi (sys.wsa.wifi.*), getWifiEnabledState answers enabled and getConnectionInfo
+returns that network with the address of eth0, redacted for each caller like any WifiInfo.
+Read only: nothing changes a network.
+
+diff --git a/service/java/com/android/server/wifi/WifiServiceImpl.java b/service/java/com/android/server/wifi/WifiServiceImpl.java
+index 385beb6..9056a1d 100644
+--- a/service/java/com/android/server/wifi/WifiServiceImpl.java
++++ b/service/java/com/android/server/wifi/WifiServiceImpl.java
+@@ -1683,6 +1683,10 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+             state = mWifiThreadRunner.call(() -> mActiveModeWarden.getWifiState(),
+                     WifiManager.WIFI_STATE_ENABLING, TAG + "#getWifiEnabledState");
+         }
++        // WSA-Rust: the VM has no Wi-Fi adapter; the Windows host's Wi-Fi stands in for it.
++        if (state != WIFI_STATE_ENABLED && WsaWifiBridge.isActive()) {
++            state = WIFI_STATE_ENABLED;
++        }
+         if (mVerboseLoggingEnabled) {
+             mLog.info("getWifiEnabledState uid=% state=%").c(Binder.getCallingUid()).c(
+                     state).flush();
+@@ -4730,11 +4734,17 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+             mLog.info("getConnectionInfo uid=%").c(uid).flush();
+         }
+         mWifiPermissionsUtil.checkPackage(uid, callingPackage);
+-        if (mActiveModeWarden.getWifiState() != WIFI_STATE_ENABLED) {
++        // WSA-Rust: without a Wi-Fi adapter, the connection of the Windows host (WsaWifiBridge),
++        // redacted below like any other.
++        final WifiInfo hostWifiInfo = mActiveModeWarden.getWifiState() != WIFI_STATE_ENABLED
++                ? WsaWifiBridge.connectionInfo() : null;
++        if (mActiveModeWarden.getWifiState() != WIFI_STATE_ENABLED && hostWifiInfo == null) {
+             return new WifiInfo();
+         }
+         WifiInfo wifiInfo;
+-        if (isCurrentRequestWsContainsCaller(uid, callingPackage)) {
++        if (hostWifiInfo != null) {
++            wifiInfo = hostWifiInfo;
++        } else if (isCurrentRequestWsContainsCaller(uid, callingPackage)) {
+             wifiInfo =
+                     mWifiThreadRunner.call(
+                             () ->
+diff --git a/service/java/com/android/server/wifi/WsaWifiBridge.java b/service/java/com/android/server/wifi/WsaWifiBridge.java
+new file mode 100644
+index 0000000..6111623
+--- /dev/null
++++ b/service/java/com/android/server/wifi/WsaWifiBridge.java
+@@ -0,0 +1,90 @@
++// WSA-Next © 2026 Marek Wesołowski - wesmar
++package com.android.server.wifi;
++
++import android.annotation.Nullable;
++import android.net.wifi.SupplicantState;
++import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiSsid;
++import android.os.SystemProperties;
++
++import java.net.Inet4Address;
++import java.net.InetAddress;
++import java.net.NetworkInterface;
++import java.net.SocketException;
++import java.util.Collections;
++
++/**
++ * WSA-Rust: the Wi-Fi of the Windows host for apps that ask WifiManager. WSA's VM has no Wi-Fi
++ * adapter (its network is eth0), so Android's Wi-Fi stays disabled and apps that check it before
++ * they go online, or read the SSID to set up a device, stop there. wsa-wifi
++ * (device/wsa/wsa_x86_64/wifi) takes the connection Windows reports through WlanApi from
++ * WSA-Rust.exe over vsock and publishes it in sys.wsa.wifi.*; while the host is connected, Wi-Fi
++ * reads as enabled and connected to that network, with the address of eth0. Read only: nothing
++ * here changes a network, on Android or on Windows.
++ */
++final class WsaWifiBridge {
++    private static final String BRIDGE = "sys.wsa.wifi.bridge";  // the host is connected
++    private static final String SSID = "sys.wsa.wifi.ssid";      // hex of the SSID bytes
++    private static final String INFO = "sys.wsa.wifi.info";      // bssid,rssi,MHz,Mbps,standard
++
++    private WsaWifiBridge() {}
++
++    /** Whether WSA-Rust.exe reports the host's Wi-Fi. */
++    static boolean isActive() {
++        return SystemProperties.getBoolean(BRIDGE, false);
++    }
++
++    /** The host's connection, or null while there is none to report. */
++    @Nullable
++    static WifiInfo connectionInfo() {
++        if (!isActive()) return null;
++        final byte[] ssid = fromHex(SystemProperties.get(SSID, ""));
++        final String[] info = SystemProperties.get(INFO, "").split(",");
++        if (ssid == null || ssid.length == 0 || ssid.length > 32 || info.length != 5) return null;
++        try {
++            final WifiInfo wifiInfo = new WifiInfo();
++            wifiInfo.setSSID(WifiSsid.fromBytes(ssid));
++            wifiInfo.setBSSID(info[0]);
++            wifiInfo.setRssi(Integer.parseInt(info[1]));
++            wifiInfo.setFrequency(Integer.parseInt(info[2]));
++            final int mbps = Integer.parseInt(info[3]);
++            wifiInfo.setLinkSpeed(mbps);
++            wifiInfo.setTxLinkSpeedMbps(mbps);
++            wifiInfo.setRxLinkSpeedMbps(mbps);
++            wifiInfo.setWifiStandard(Integer.parseInt(info[4]));
++            wifiInfo.setNetworkId(0);
++            wifiInfo.setSupplicantState(SupplicantState.COMPLETED);
++            final InetAddress address = eth0Address();
++            if (address != null) wifiInfo.setInetAddress(address);
++            return wifiInfo;
++        } catch (IllegalArgumentException e) {  // a number or BSSID out of shape
++            return null;
++        }
++    }
++
++    @Nullable
++    private static InetAddress eth0Address() {
++        try {
++            final NetworkInterface eth0 = NetworkInterface.getByName("eth0");
++            if (eth0 == null) return null;
++            for (InetAddress address : Collections.list(eth0.getInetAddresses())) {
++                if (address instanceof Inet4Address) return address;
++            }
++        } catch (SocketException ignored) {
++        }
++        return null;
++    }
++
++    @Nullable
++    private static byte[] fromHex(String hex) {
++        if (hex.length() % 2 != 0) return null;
++        final byte[] bytes = new byte[hex.length() / 2];
++        for (int i = 0; i < bytes.length; i++) {
++            final int high = Character.digit(hex.charAt(2 * i), 16);
++            final int low = Character.digit(hex.charAt(2 * i + 1), 16);
++            if (high < 0 || low < 0) return null;
++            bytes[i] = (byte) (high << 4 | low);
++        }
++        return bytes;
++    }
++}

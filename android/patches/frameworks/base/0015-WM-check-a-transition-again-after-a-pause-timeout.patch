@@ -1,0 +1,27 @@
+WM: check a transition again after a pause timeout.
+
+Closing an app's window in Windows removes its task. The CLOSE transition does not count the
+closing activity as ready while it pauses. An app that is busy (Microsoft Edge, translated from
+ARM, among others) does not answer the pause, and after the 500 ms pause timeout nothing asked
+for a layout: the sync group was never checked again and waited for its 5 s timeout, holding
+every transition queued behind it. A layout is now requested when a pause completes for an
+activity that takes part in a sync.
+
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index f25b4e1..286a79a 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -6578,6 +6578,13 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
+                 mAtmService.deferWindowLayout();
+                 try {
+                     taskFragment.completePause(true /* resumeNext */, null /* resumingActivity */);
++                    // WSA: a transition does not count a pausing activity as ready
++                    // (isSyncFinished). If nothing else asks for a layout, as when the pause
++                    // timed out because the app did not answer, the sync is never checked
++                    // again and waits for its 5 s timeout.
++                    if (mSyncState != SYNC_STATE_NONE) {
++                        mWmService.mWindowPlacerLocked.requestTraversal();
++                    }
+                 } finally {
+                     mAtmService.continueWindowLayout();
+                 }

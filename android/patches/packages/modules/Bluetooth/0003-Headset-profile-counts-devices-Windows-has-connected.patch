@@ -1,0 +1,110 @@
+diff --git a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+index 2b0ee77..41cb35f 100644
+--- a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
++++ b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+@@ -577,7 +577,7 @@ public class HeadsetService extends ProfileService {
+                 return Collections.emptyList();
+             }
+ 
+-            return service.getConnectedDevices();
++            return service.wsaConnectedDevices();
+         }
+ 
+         @Override
+@@ -588,7 +588,7 @@ public class HeadsetService extends ProfileService {
+                 return Collections.emptyList();
+             }
+ 
+-            return service.getDevicesMatchingConnectionStates(states);
++            return service.wsaDevicesMatchingConnectionStates(states);
+         }
+ 
+         @Override
+@@ -598,7 +598,7 @@ public class HeadsetService extends ProfileService {
+                 return BluetoothProfile.STATE_DISCONNECTED;
+             }
+ 
+-            return service.getConnectionState(device);
++            return service.wsaConnectionState(device);
+         }
+ 
+         @Override
+@@ -1024,6 +1024,78 @@ public class HeadsetService extends ProfileService {
+         }
+     }
+ 
++    // WSA-Rust (#12): headphones that Windows has connected, as A2dpService counts them (patch
++    // 0001; sys.wsa.bluetooth.connected, published by WSA-Rust's Bluetooth HAL). Companion apps
++    // such as Sennheiser Smart Control Plus ask both A2DP and the headset profile for the
++    // headphones before they open their own RFCOMM channel. Calls stay with Windows: only what
++    // apps ask through the binder counts these devices as connected. The service itself, its
++    // state machines, the active device and Telecom (which learns of headsets from the connection
++    // broadcast, never sent for them) see the real state, so no call audio is routed to them.
++    private static final String WSA_CONNECTED_PROPERTY = "sys.wsa.bluetooth.connected";
++
++    private List<BluetoothDevice> wsaConnectedInWindows() {
++        List<BluetoothDevice> devices = new ArrayList<>();
++        final String list = SystemProperties.get(WSA_CONNECTED_PROPERTY, "");
++        if (list.isEmpty()) {
++            return devices;
++        }
++        final BluetoothDevice[] bonded = mAdapterService.getBondedDevices();
++        if (bonded == null) {
++            return devices;
++        }
++        for (String address : list.split(",")) {
++            for (BluetoothDevice device : bonded) {
++                if (device.getAddress().equalsIgnoreCase(address.trim())) {
++                    devices.add(device);
++                    break;
++                }
++            }
++        }
++        return devices;
++    }
++
++    List<BluetoothDevice> wsaConnectedDevices() {
++        final List<BluetoothDevice> devices = getConnectedDevices();
++        for (BluetoothDevice device : wsaConnectedInWindows()) {
++            if (!devices.contains(device)) {
++                devices.add(device);
++            }
++        }
++        return devices;
++    }
++
++    List<BluetoothDevice> wsaDevicesMatchingConnectionStates(int[] states) {
++        final List<BluetoothDevice> inWindows = wsaConnectedInWindows();
++        final List<BluetoothDevice> devices = new ArrayList<>();
++        for (BluetoothDevice device : getDevicesMatchingConnectionStates(states)) {
++            if (!inWindows.contains(device)
++                    || getConnectionState(device) != BluetoothProfile.STATE_DISCONNECTED) {
++                devices.add(device);
++            }
++        }
++        if (states == null
++                || Arrays.stream(states).noneMatch(s -> s == BluetoothProfile.STATE_CONNECTED)) {
++            return devices;
++        }
++        for (BluetoothDevice device : inWindows) {
++            if (!devices.contains(device)
++                    && getConnectionState(device) == BluetoothProfile.STATE_DISCONNECTED) {
++                devices.add(device);
++            }
++        }
++        return devices;
++    }
++
++    int wsaConnectionState(BluetoothDevice device) {
++        final int state = getConnectionState(device);
++        if (state == BluetoothProfile.STATE_DISCONNECTED
++                && device != null
++                && wsaConnectedInWindows().contains(device)) {
++            return BluetoothProfile.STATE_CONNECTED;
++        }
++        return state;
++    }
++
+     /**
+      * Set connection policy of the profile and connects it if connectionPolicy is {@link
+      * BluetoothProfile#CONNECTION_POLICY_ALLOWED} or disconnects if connectionPolicy is {@link

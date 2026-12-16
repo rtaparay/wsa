@@ -1,0 +1,9 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# ICU 75 for 32-bit ARM apps (wsa_x86_64.mk, #164): Houdini's guest ICU in WSA's vendor partition is
+# Android 13's ICU 72, whose data file this Android no longer has. The ICU 75 libraries of a 32-bit
+# ARM build of this tree go over it before zygote starts, so every app process sees them.
+on post-fs
+    mount none /system/lib/houdini_icu/libicuuc.so /vendor/lib/arm/libicuuc.so bind
+    mount none /system/lib/houdini_icu/libicui18n.so /vendor/lib/arm/libicui18n.so bind
+    mount none /system/lib/houdini_icu/libicu.so /vendor/lib/arm/libicu.so bind
+    mount none /system/lib/houdini_icu/libandroidicu.so /vendor/lib/arm/libandroidicu.so bind

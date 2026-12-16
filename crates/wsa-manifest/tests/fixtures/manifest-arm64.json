@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "name": "WSA-Rust",
+  "version": "15.0.20261212.3",
+  "android": "Android 15",
+  "variant": "Google Play",
+  "arch": "arm64",
+  "minWindowsBuild": 22000,
+  "components": [
+    {
+      "id": "system",
+      "kind": "disk",
+      "target": "system.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/system.vhdx.zst",
+      "packedSize": 431234567,
+      "packedSha256": "83fa7ffc1baed569174f9b5c8667d913571b5be958985947cc20f66079c39667",
+      "size": 1085665280,
+      "sha256": "ed61c590188d4557a5e0dd8a91e9d1dfde2af0ab0a9dd9d496ac6226aac60285",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "system_ext",
+      "kind": "disk",
+      "target": "system_ext.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/system_ext.vhdx.zst",
+      "packedSize": 123456789,
+      "packedSha256": "75eaf5104026a95b80837cc6b649065d2b393c678b28d1716047cbcbe0413b5c",
+      "size": 268435456,
+      "sha256": "5e3b964a98e2bbf7f91e0cbc35565a87c12720e5e53ede8a5b649985613a4d63",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "product",
+      "kind": "disk",
+      "target": "product.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/product.vhdx.zst",
+      "packedSize": 987654321,
+      "packedSha256": "be1f43b79c6422716889dfa096ded7c2488d6df66734bf6fb2c31395260bb42d",
+      "size": 2147483648,
+      "sha256": "b18dead46a5c5bbfad4a5b24c37d214d25fd17381db92b5311895d925973d98f",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "vendor",
+      "kind": "disk",
+      "target": "vendor.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/vendor.vhdx.zst",
+      "packedSize": 55555555,
+      "packedSha256": "55f082787ccae549a42c78e4342ba70a8d98bc53b4f723bafd4315b483299baf",
+      "size": 402653184,
+      "sha256": "c2dce522479996cd5ef15c74fac58e928b7345415331f296bfc6eedc5551e7e9",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "kernel",
+      "kind": "file",
+      "target": "Tools/kernel",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/kernel.zst",
+      "packedSize": 9876543,
+      "packedSha256": "86a758f4c50fbcaacae85fd794e52c1ac1851723928aaa737bdfe544a4596830",
+      "size": 24117248,
+      "sha256": "9087eadac3fa3532e8ea9a982fe7f2379b507b727aebf443050567e8e9e140be",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "initrd",
+      "kind": "file",
+      "target": "Tools/initrd.img",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/initrd.img.zst",
+      "packedSize": 1234567,
+      "packedSha256": "a5f63912dabebe2e030b163c813968f19f337e8632987018a17ec0ebd161f686",
+      "size": 3145728,
+      "sha256": "45ebad82f2d4176671bc2256491b80c1f4e99a1ddf7f15d6ec1e19cee957f280",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "windows",
+      "kind": "archive",
+      "target": ".",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/windows.tar.zst",
+      "packedSize": 87654321,
+      "packedSha256": "2b543d4b87ccf8e8100eac8c36e9308fa58615f420a0178338dc9e2e5ac4ad82",
+      "size": 345678901,
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "metadata",
+      "kind": "disk",
+      "target": "metadata.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/metadata.vhdx.zst",
+      "packedSize": 4567,
+      "packedSha256": "d4b79ed68f510519f11d898c6985efa4a3f587532302a431e75d67f119f3c162",
+      "size": 4194304,
+      "sha256": "9578ff638c94f456a0bb57f83c726f50413bf3c1926af8c42ce972779376918c",
+      "version": "15.0.20261212.3"
+    },
+    {
+      "id": "userdata",
+      "kind": "disk",
+      "target": "userdata.vhdx",
+      "url": "https://github.com/rtaparay/wsa/releases/download/components/userdata.vhdx.zst",
+      "packedSize": 8910,
+      "packedSha256": "32e4efc943ae5341538480dbeb042a26912713962c31a329771eb2148def52ec",
+      "size": 4194304,
+      "sha256": "24dc6e841a0de9e93202a0c726d81c5deb1e150d36acc921781dac6ac39b65ba",
+      "version": "15.0.20261212.3"
+    }
+  ]
+}

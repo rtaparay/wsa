@@ -1,0 +1,8 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+type hal_nfc_wsa, domain, coredomain;
+type hal_nfc_wsa_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(hal_nfc_wsa)
+hal_server_domain(hal_nfc_wsa, hal_nfc)
+
+# Only the Hyper-V socket, not an NFC device node or secure element.
+allow hal_nfc_wsa self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };

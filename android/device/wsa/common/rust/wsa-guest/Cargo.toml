@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for `cargo check` / `cargo test` on a workstation: AOSP builds this crate with Soong
+# (Android.bp, `libwsa_guest`), without Cargo. The versions are the ones of
+# external/rust/android-crates-io in android-15.0.0_r36; AOSP's rustc there is 1.81.0.
+[package]
+name = "wsa-guest"
+description = "System calls and stream helpers shared by WSA-Rust's Rust daemons in Android"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "wsa_guest"
+path = "src/lib.rs"
+
+# Not part of the repository's root workspace.
+[workspace]
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "=0.2.161"
+log = { version = "=0.4.22", features = ["std"] }
+
+# Soong's "android" lint set for device/ (build/soong/rust/config/lints.go).
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

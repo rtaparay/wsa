@@ -1,0 +1,61 @@
+AM: no app zygote for apps run through a native bridge.
+
+Isolated services with useAppZygote start from the app's own child zygote, which preloads the
+app's code. When that code runs through a native bridge (ARM-only apps on WSA's x86_64), the
+translator in the app zygote has already mapped its code cache from a memfd shared between its
+writable and executable mappings, and every forked process inherits the same pages. The isolated
+processes then write their translations over each other's: renderers of ARM-only Chromium browsers
+(Microsoft Edge from Google Play) crashed in translated code with SIGSEGV or SIGILL in
+/memfd:exec, and a tab showed an empty or "offline" page until it was reloaded. Such services start
+from the regular zygote, where the bridge sets up a code cache of its own after the fork.
+
+diff --git a/services/core/java/com/android/server/am/ActiveServices.java b/services/core/java/com/android/server/am/ActiveServices.java
+--- a/services/core/java/com/android/server/am/ActiveServices.java
++++ b/services/core/java/com/android/server/am/ActiveServices.java
+@@ -249,6 +249,8 @@
+ import com.android.server.utils.AnrTimer;
+ import com.android.server.wm.ActivityServiceConnectionsHolder;
+ 
++import dalvik.system.VMRuntime;
++
+ import java.io.FileDescriptor;
+ import java.io.IOException;
+ import java.io.PrintWriter;
+@@ -5723,6 +5725,27 @@
+         return !mRestartBackoffDisabledPackages.contains(packageName);
+     }
+ 
++    /**
++     * Whether the app's native code runs through a native bridge (ARM code on an x86 host).
++     * The bridge's translator maps its code cache from a memfd shared between the mappings, so
++     * every process an app zygote forks shares the translated code the app zygote has. The
++     * isolated processes then write their translations over each other's and crash in translated
++     * code (renderers of ARM-only Chromium browsers). Their services start from the regular
++     * zygote instead, where the bridge sets up a code cache of its own after the fork.
++     */
++    private static boolean usesNativeBridge(ApplicationInfo info) {
++        if (info == null || info.primaryCpuAbi == null) {
++            return false;
++        }
++        final String isa;
++        try {
++            isa = VMRuntime.getInstructionSet(info.primaryCpuAbi);
++        } catch (IllegalArgumentException e) {
++            return false;
++        }
++        return !SystemProperties.get("ro.dalvik.vm.isa." + isa).isEmpty();
++    }
++
+     private String bringUpServiceLocked(ServiceRecord r, int intentFlags, boolean execInFg,
+             boolean whileRestarting, boolean permissionsReviewRequired, boolean packageFrozen,
+             boolean enqueueOomAdj, @ServiceBindingOomAdjPolicy int serviceBindingOomAdjPolicy)
+@@ -5887,7 +5910,8 @@
+                             r.definingPackageName,
+                             r.definingUid, r.serviceInfo.processName);
+                 }
+-                if ((r.serviceInfo.flags & ServiceInfo.FLAG_USE_APP_ZYGOTE) != 0) {
++                if ((r.serviceInfo.flags & ServiceInfo.FLAG_USE_APP_ZYGOTE) != 0
++                        && !usesNativeBridge(r.serviceInfo.applicationInfo)) {
+                     hostingRecord = HostingRecord.byAppZygote(r.instanceName, r.definingPackageName,
+                             r.definingUid, r.serviceInfo.processName);
+                 }

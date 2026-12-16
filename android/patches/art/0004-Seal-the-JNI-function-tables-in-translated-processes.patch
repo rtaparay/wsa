@@ -1,0 +1,97 @@
+diff --git a/runtime/jni/jni_internal.cc b/runtime/jni/jni_internal.cc
+index 9689690..c767ebc 100644
+--- a/runtime/jni/jni_internal.cc
++++ b/runtime/jni/jni_internal.cc
+@@ -17,7 +17,10 @@
+ #include "jni_internal.h"
+ 
+ #include <log/log.h>
++#include <sys/syscall.h>
++#include <unistd.h>
+ 
++#include <cerrno>
+ #include <cinttypes>
+ #include <cstdarg>
+ #include <cstdio>
+@@ -36,6 +39,7 @@
+ #include "base/pointer_size.h"
+ #include "base/safe_map.h"
+ #include "base/stl_util.h"
++#include "check_jni.h"
+ #include "class_linker-inl.h"
+ #include "class_root-inl.h"
+ #include "dex/dex_file-inl.h"
+@@ -3597,6 +3601,37 @@ const JNINativeInterface* GetRuntimeShutdownNativeInterface() {
+   return &gJniSleepForeverStub;
+ }
+ 
++// WSA-Rust (#20): guest libraries run through the native bridge get the JNIEnv and JavaVM function
++// tables of libart, the same ones libopenjdk, conscrypt and the rest of the host call through.
++// Some guest libraries (hooking frameworks, such as libtiny in Xiaohongshu) make a table writable
++// with mprotect() and put a pointer to their own guest code into it. On an ARM device that works;
++// here the next host caller jumps into ARM code and the process dies with SEGV_ACCERR. Sealing the
++// pages of the tables (mseal, Linux 6.10+) makes that mprotect() fail instead: the hook is not
++// installed and the host keeps calling its own functions. The tables are read-only after
++// relocation anyway, and the native bridge only reads them (it wraps the host functions by
++// address), so nothing else changes.
++#ifndef __NR_mseal
++#define __NR_mseal 462  // The same number everywhere; the host glibc headers predate it.
++#endif
++
++static void SealTable(const void* table, size_t size) {
++  const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
++  const uintptr_t start = reinterpret_cast<uintptr_t>(table);
++  const uintptr_t begin = start & ~(page - 1);
++  const uintptr_t end = (start + size + page - 1) & ~(page - 1);
++  if (syscall(__NR_mseal, begin, end - begin, 0UL) != 0 && errno != ENOSYS) {
++    PLOG(WARNING) << "Could not seal the JNI function table at " << table;
++  }
++}
++
++void SealJniFunctionTables(JavaVM* vm) {
++  SealTable(&JniNativeInterfaceFunctions<false>::gJniNativeInterface, sizeof(JNINativeInterface));
++  SealTable(&JniNativeInterfaceFunctions<true>::gJniNativeInterface, sizeof(JNINativeInterface));
++  SealTable(GetCheckJniNativeInterface(), sizeof(JNINativeInterface));
++  SealTable(down_cast<JavaVMExt*>(vm)->GetUncheckedFunctions(), sizeof(JNIInvokeInterface));
++  SealTable(GetCheckJniInvokeInterface(), sizeof(JNIInvokeInterface));
++}
++
+ }  // namespace art
+ 
+ std::ostream& operator<<(std::ostream& os, const jobjectRefType& rhs) {
+diff --git a/runtime/jni/jni_internal.h b/runtime/jni/jni_internal.h
+index 10168b5..be4928b 100644
+--- a/runtime/jni/jni_internal.h
++++ b/runtime/jni/jni_internal.h
+@@ -36,6 +36,10 @@ class ScopedObjectAccess;
+ const JNINativeInterface* GetJniNativeInterface();
+ EXPORT const JNINativeInterface* GetRuntimeShutdownNativeInterface();
+ 
++// Makes the JNI function tables (JNIEnv and JavaVM, with and without CheckJNI) immutable in a
++// process that runs translated code. See the definition.
++void SealJniFunctionTables(JavaVM* vm);
++
+ int ThrowNewException(JNIEnv* env, jclass exception_class, const char* msg, jobject cause);
+ 
+ // Enables native stack checking for field and method resolutions via JNI. This should be called
+diff --git a/runtime/runtime.cc b/runtime/runtime.cc
+index 8148a83..86b5019 100644
+--- a/runtime/runtime.cc
++++ b/runtime/runtime.cc
+@@ -98,6 +98,7 @@
+ #include "jit/profile_saver.h"
+ #include "jni/java_vm_ext.h"
+ #include "jni/jni_id_manager.h"
++#include "jni/jni_internal.h"
+ #include "jni_id_type.h"
+ #include "linear_alloc.h"
+ #include "memory_representation.h"
+@@ -1215,6 +1216,8 @@ void Runtime::InitNonZygoteOrPostFork(
+         break;
+       case NativeBridgeAction::kInitialize:
+         InitializeNativeBridge(env, isa);
++        // WSA-Rust (#20): guest code must not rewrite the host's JNI function tables.
++        SealJniFunctionTables(GetJavaVM());
+         break;
+     }
+   }

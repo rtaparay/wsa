@@ -1,0 +1,4 @@
+Cadena construida : True (2 certificados), generada con OpenSSL
+PUBLISHER         : WSA Rust Test Signing (OpenSSL)
+ROOT_PREFIX       : WSA Rust Test Root CA (OpenSSL)
+ROOT_KEYS         : 7d1cd97d27cef6aafda4f42cf01b0128b2dfe971231d36c2f7d9e5ffdc8f883d

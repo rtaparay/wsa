@@ -1,0 +1,41 @@
+From 8bb91e5939b9f0c8d62377a1f2e094b772c52fd7 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 19:11:24 +0100
+Subject: [PATCH 3/3] tp_marker: mark Android's init when it is not pid 1
+
+ksu_mark_running_process_locked() marks pid 1 so that the zygotes it
+starts later inherit the tracepoint flag. In WSA, pid 1 is Microsoft's
+mini_init and Android's /system/bin/init runs as another pid, so a
+module loaded at post-fs-data (before zygote) leaves init unmarked.
+zygote and zygote64 then start unmarked, the setresuid hook never runs
+for apps, and the manager never gets its fd: it reports "Not installed",
+and su and kernel_umount do nothing for apps.
+
+Mark a task in init's SELinux domain as well as pid 1.
+---
+ kernel/hook/tp_marker.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/kernel/hook/tp_marker.c b/kernel/hook/tp_marker.c
+index 489a0d7b..95537595 100644
+--- a/kernel/hook/tp_marker.c
++++ b/kernel/hook/tp_marker.c
+@@ -91,9 +91,11 @@ void ksu_mark_running_process_locked(void)
+         bool ksu_root_process = uid == 0 && is_task_ksu_domain(cred);
+         bool is_zygote_process = is_zygote(cred);
+         bool is_shell = uid == 2000;
+-        // before boot completed, we shall mark init for marking zygote
+-        bool is_init = t->pid == 1;
+-        if (ksu_root_process || is_zygote_process || is_shell || is_init ||
++        // before boot completed, we shall mark init for marking zygote.
++        // In a container (WSA) Android's init is not pid 1: match it by
++        // its SELinux domain too, or zygote is never marked.
++        bool is_init_proc = t->pid == 1 || is_init(cred);
++        if (ksu_root_process || is_zygote_process || is_shell || is_init_proc ||
+             ksu_is_allow_uid(uid)) {
+             ksu_set_task_tracepoint_flag(t);
+             pr_info("tp_marker: mark process: pid:%d, uid: %d, comm:%s\n",
+-- 
+2.53.0
+

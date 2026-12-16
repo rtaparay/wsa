@@ -1,0 +1,32 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// The audio HAL service for Microsoft's ARM64 vendor image, built 64-bit (#24): that image only
+// has a 32-bit one, which Snapdragon X cannot run. scripts/android/package-release.sh --arch arm64
+// puts it into the vendor disk as /vendor/bin/hw/android.hardware.audio.service, keeping the
+// original's init script, SELinux label and owner. Built against VNDK 33, which that Android 13
+// vendor image links against (see service.cpp).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "android.hardware.audio.service.wsa64",
+    relative_install_path: "hw",
+    vendor: true,
+    compile_multilib: "64",
+    srcs: ["service.cpp"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    shared_libs: [
+        "libcutils",
+        "libbinder",
+        "libbinder_ndk",
+        "libhidlbase",
+        "liblog",
+        "libutils",
+        "libhardware",
+    ],
+}

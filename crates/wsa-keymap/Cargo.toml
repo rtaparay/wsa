@@ -1,0 +1,52 @@
+[package]
+name = "wsa-keymap"
+description = "Keys and mouse as touches in Android games: profiles, mapper, overlay and the touch link (WSKM)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# WSKM: the touch protocol's frames, contacts, hello, release and target.
+wsa-proto = { path = "../wsa-proto" }
+# Guest::Serve (the connection to wsa-touch), HvSocket and StopToken.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# Settings (HKCU\Software\KVC\WSA: "Keymapper"), error texts, UTF-16 strings.
+wsa-win = { path = "../wsa-win" }
+# The host's log (hooks::log) and %LOCALAPPDATA%\WSA-Rust (paths::log_folder): the key maps' folder.
+wsa-core = { path = "../wsa-core" }
+# IDS_KM_* ids of the editor's texts, and the catalog that renders them.
+wsa-lang = { path = "../wsa-lang" }
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# Direct2D and DirectWrite for the overlay (COM interfaces).
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+] }
+windows-core = { workspace = true }
+# Direct2D's points (Vector2) in the windows crate's signatures; the version the windows crate uses.
+windows-numerics = "0.101.0"
+
+[lints]
+workspace = true

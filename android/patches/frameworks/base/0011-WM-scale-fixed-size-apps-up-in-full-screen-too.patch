@@ -1,0 +1,35 @@
+WM: scale fixed-size apps up in full screen too.
+
+Patch 0010 lets a fixed-size app fill its freeform window (#65). F11 in WsaClient makes the
+window full screen, and Android moves the app's task to the fullscreen windowing mode with it, so
+the app went back to its own size in the middle of the screen, with the size compatibility restart
+button in the corner (#76). Up-scaling is allowed in the fullscreen windowing mode as well, as on
+Microsoft's Android 13.
+
+diff --git a/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java b/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
+--- a/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
++++ b/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
+@@ -18,6 +18,7 @@
+ 
+ import static android.app.WindowConfiguration.ROTATION_UNDEFINED;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
++import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.content.res.Configuration.ORIENTATION_UNDEFINED;
+ 
+ import android.annotation.NonNull;
+@@ -432,10 +433,12 @@
+         // original container or if it's a freeform window in desktop mode.
+         // WSA-Rust (#65): every app window on WSA is a freeform Windows window, desktop mode or
+         // not, so a fixed-size app fills its window when the window grows, as on Microsoft's
+-        // Android 13, instead of staying at its own size in the middle.
++        // Android 13, instead of staying at its own size in the middle. F11 makes the window
++        // full screen, and Android's task with it (#76): the same holds there.
++        final int windowingMode = newParentConfig.windowConfiguration.getWindowingMode();
+         boolean shouldAllowUpscaling = !(contentW <= viewportW && contentH <= viewportH)
+-                || newParentConfig.windowConfiguration.getWindowingMode()
+-                    == WINDOWING_MODE_FREEFORM;
++                || windowingMode == WINDOWING_MODE_FREEFORM
++                || windowingMode == WINDOWING_MODE_FULLSCREEN;
+         return shouldAllowUpscaling ? Math.min(
+                 (float) viewportW / contentW, (float) viewportH / contentH) : 1f;
+     }

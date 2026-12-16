@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt", "rust-src"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "x86_64-unknown-linux-musl", "x86_64-linux-android", "aarch64-linux-android"]
+profile = "minimal"

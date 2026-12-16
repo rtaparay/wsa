@@ -1,0 +1,20 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# The keymapper's touchscreen (device/wsa/wsa_x86_64/touch): wsa-touch takes fingers from the
+# keymapper of WSA-Rust.exe over vsock (port "WSKM", the Windows host only) and plays them through
+# a uinput device, and publishes the app in front on Windows for system_server. Nothing else: no
+# binder, no files.
+type wsa_touch, domain, coredomain;
+type wsa_touch_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(wsa_touch)
+
+allow wsa_touch self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };
+
+# /dev/uinput (crw-rw---- uhid uhid, uhid_device).
+allow wsa_touch uhid_device:chr_file rw_file_perms;
+
+# sys.wsa.touch.package: the app in front on Windows. system_server ties the touchscreen to the
+# Android display that shows it (WSA gives every monitor a display of its own).
+system_internal_prop(wsa_touch_prop)
+set_prop(wsa_touch, wsa_touch_prop)
+get_prop(system_server, wsa_touch_prop)

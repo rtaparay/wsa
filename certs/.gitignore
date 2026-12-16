@@ -1,0 +1,10 @@
+# Only public certificates (.cer) belong here. Never a private key, whatever its format.
+*.pfx
+*.p12
+*.pvk
+*.key
+*.pem
+*.snk
+*.dpapi
+*.srl
+*.csr

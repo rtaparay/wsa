@@ -1,0 +1,46 @@
+// Resources of WSA-Rust.exe. UTF-8 (code page 65001), like every file included below.
+#pragma code_page(65001)
+#include <winres.h>
+#include "resource.h"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+// Application icon: replace icon.ico to change it (16 ... 256 px in one file).
+IDI_APP ICON "icon.ico"
+IDI_ANDROID_SETTINGS ICON "android-settings.ico"
+IDI_ANDROID_FILES ICON "android-files.ico"
+
+1 RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,5,0,0
+ PRODUCTVERSION 0,5,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "WSA-Rust"
+            VALUE "FileDescription", "WSA-Rust"
+            VALUE "FileVersion", "0.5.0.0"
+            VALUE "InternalName", "WSA-Rust"
+            VALUE "LegalCopyright", "© 2026 Marek Wesołowski - wesmar"
+            VALUE "OriginalFilename", "WSA-Rust.exe"
+            VALUE "ProductName", "WSA-Rust"
+            VALUE "ProductVersion", "0.5.0.0"
+            VALUE "Comments", "https://github.com/rtaparay/wsa"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+// English strings, built in. Other languages are separate files: language\<code>.lng next to the exe.
+#include "lang/en.rc"

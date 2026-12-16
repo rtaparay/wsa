@@ -1,0 +1,23 @@
+Seal the JNI function tables only in 64-bit processes (#64).
+
+mseal is a 64-bit system call. The seccomp policy of 32-bit x86 apps does not allow it and traps
+it with SIGSYS instead of failing it with ENOSYS, so every 32-bit app that starts the native
+bridge (armeabi-v7a through Houdini) died right after the zygote fork, in SealJniFunctionTables
+called from Runtime::InitNonZygoteOrPostFork. 64-bit processes keep the sealed tables (#20).
+
+diff --git a/runtime/runtime.cc b/runtime/runtime.cc
+--- a/runtime/runtime.cc
++++ b/runtime/runtime.cc
+@@ -1217,7 +1217,10 @@ void Runtime::InitNonZygoteOrPostFork(
+       case NativeBridgeAction::kInitialize:
+         InitializeNativeBridge(env, isa);
+-        // WSA-Rust (#20): guest code must not rewrite the host's JNI function tables.
+-        SealJniFunctionTables(GetJavaVM());
++#if defined(__LP64__)
++        // WSA-Rust (#20): guest code must not rewrite the host's JNI function tables. mseal is a
++        // 64-bit system call; the seccomp policy of 32-bit apps traps it with SIGSYS (#64).
++        SealJniFunctionTables(GetJavaVM());
++#endif
+         break;
+     }
+   }

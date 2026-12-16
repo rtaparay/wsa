@@ -1,0 +1,238 @@
+From 3be1b18466fe1d1ce881bf02cd033f1ff11219eb Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 01:35:20 +0100
+Subject: [PATCH] ksmbd: resolve share paths from the root of the process that
+ started the server
+
+ksmbd looks up share paths with kern_path() in its kernel threads, whose
+root is the first mount namespace's. A server started from a container
+(Android in WSA runs in mount and PID namespaces of its own, made by WSA's
+init) then looks for its shares outside the container and finds nothing.
+
+Take the root of the process that sends the startup request (generic
+netlink runs the handler in its context). Resolve share paths, the share
+root of an open and the target of a hard link from that root, and report
+paths (file names, durable handle reconnects) relative to it. Without a
+startup root nothing changes.
+---
+ fs/smb/server/mgmt/share_config.c |  3 ++-
+ fs/smb/server/misc.c              |  3 ++-
+ fs/smb/server/server.c            |  4 ++++
+ fs/smb/server/server.h            | 36 +++++++++++++++++++++++++++++++
+ fs/smb/server/smb2pdu.c           |  4 ++--
+ fs/smb/server/transport_ipc.c     |  6 ++++++
+ fs/smb/server/vfs.c               |  5 +++--
+ fs/smb/server/vfs_cache.c         |  2 +-
+ 8 files changed, 56 insertions(+), 7 deletions(-)
+
+diff --git a/fs/smb/server/mgmt/share_config.c b/fs/smb/server/mgmt/share_config.c
+index 8813a81ca..23cbff372 100644
+--- a/fs/smb/server/mgmt/share_config.c
++++ b/fs/smb/server/mgmt/share_config.c
+@@ -18,6 +18,7 @@
+ #include "../connection.h"
+ #include "../transport_ipc.h"
+ #include "../misc.h"
++#include "../server.h"
+ 
+ #define SHARE_HASH_BITS		12
+ static DEFINE_HASHTABLE(shares_table, SHARE_HASH_BITS);
+@@ -212,7 +213,7 @@ static struct ksmbd_share_config *share_config_request(struct ksmbd_work *work,
+ 				goto out;
+ 			}
+ 
+-			ret = kern_path(share->path, 0, &share->vfs_path);
++			ret = ksmbd_kern_path(share->path, 0, &share->vfs_path);
+ 			ksmbd_revert_fsids(work);
+ 			if (ret) {
+ 				ksmbd_debug(SMB, "failed to access '%s'\n",
+diff --git a/fs/smb/server/misc.c b/fs/smb/server/misc.c
+index 1564b9f5c..ffc4913b8 100644
+--- a/fs/smb/server/misc.c
++++ b/fs/smb/server/misc.c
+@@ -10,6 +10,7 @@
+ #include <linux/unicode.h>
+ 
+ #include "misc.h"
++#include "server.h"
+ #include "smb_common.h"
+ #include "connection.h"
+ #include "vfs.h"
+@@ -177,7 +178,7 @@ char *convert_to_nt_pathname(struct ksmbd_share_config *share,
+ 	if (!pathname)
+ 		return ERR_PTR(-EACCES);
+ 
+-	ab_pathname = d_path(path, pathname, PATH_MAX);
++	ab_pathname = ksmbd_d_path(path, pathname, PATH_MAX);
+ 	if (IS_ERR(ab_pathname)) {
+ 		nt_pathname = ERR_PTR(-EACCES);
+ 		goto free_pathname;
+diff --git a/fs/smb/server/server.c b/fs/smb/server/server.c
+index ba625b52c..96a3577e6 100644
+--- a/fs/smb/server/server.c
++++ b/fs/smb/server/server.c
+@@ -367,6 +367,10 @@ static void server_conf_free(void)
+ 		kfree(server_conf.conf[i]);
+ 		server_conf.conf[i] = NULL;
+ 	}
++	if (server_conf.root.mnt) {
++		path_put(&server_conf.root);
++		server_conf.root = (struct path){};
++	}
+ }
+ 
+ static int server_conf_init(void)
+diff --git a/fs/smb/server/server.h b/fs/smb/server/server.h
+index b8a7317be..7af34e1bc 100644
+--- a/fs/smb/server/server.h
++++ b/fs/smb/server/server.h
+@@ -6,6 +6,10 @@
+ #ifndef __SERVER_H__
+ #define __SERVER_H__
+ 
++#include <linux/dcache.h>
++#include <linux/namei.h>
++#include <linux/path.h>
++
+ #include "smbacl.h"
+ 
+ /*
+@@ -48,6 +52,13 @@ struct ksmbd_server_config {
+ 	char			*conf[SERVER_CONF_WORK_GROUP + 1];
+ 	struct task_struct	*dh_task;
+ 	bool			bind_interfaces_only;
++	/*
++	 * The root of the process that started the server: share paths are its
++	 * paths. ksmbd's kernel threads have the first mount namespace's root,
++	 * and a server started from a container (Android in WSA) would look for
++	 * its shares there.
++	 */
++	struct path		root;
+ };
+ 
+ extern struct ksmbd_server_config server_conf;
+@@ -70,6 +81,31 @@ static inline int ksmbd_server_configurable(void)
+ 	return READ_ONCE(server_conf.state) < SERVER_STATE_RESETTING;
+ }
+ 
++/*
++ * Looks up an absolute path of a share (or in one) from the root of the
++ * process that started the server.
++ */
++static inline int ksmbd_kern_path(const char *name, unsigned int flags,
++				  struct path *path)
++{
++	if (server_conf.root.mnt)
++		return vfs_path_lookup(server_conf.root.dentry, server_conf.root.mnt,
++				       name, flags, path);
++	return kern_path(name, flags, path);
++}
++
++/* The path of @path as the process that started the server sees it. */
++static inline char *ksmbd_d_path(const struct path *path, char *buf,
++				 int buflen)
++{
++	char *name;
++
++	if (!server_conf.root.mnt)
++		return d_path(path, buf, buflen);
++	name = __d_path(path, &server_conf.root, buf, buflen);
++	return name ? name : ERR_PTR(-ENOENT);
++}
++
+ int server_queue_ctrl_init_work(void);
+ int server_queue_ctrl_reset_work(void);
+ #endif /* __SERVER_H__ */
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index ec4c54c9c..ef51c050e 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -5700,7 +5700,7 @@ static int smb2_get_info_filesystem(struct ksmbd_work *work,
+ 	if (!share->path)
+ 		return -EIO;
+ 
+-	rc = kern_path(share->path, LOOKUP_NO_SYMLINKS, &path);
++	rc = ksmbd_kern_path(share->path, LOOKUP_NO_SYMLINKS, &path);
+ 	if (rc) {
+ 		pr_err("cannot create vfs path\n");
+ 		return -EIO;
+@@ -6400,7 +6400,7 @@ static int smb2_create_link(struct ksmbd_work *work,
+ 	}
+ 
+ 	ksmbd_debug(SMB, "link name is %s\n", link_name);
+-	target_name = file_path(filp, pathname, PATH_MAX);
++	target_name = ksmbd_d_path(&filp->f_path, pathname, PATH_MAX);
+ 	if (IS_ERR(target_name)) {
+ 		rc = -EINVAL;
+ 		goto out;
+diff --git a/fs/smb/server/transport_ipc.c b/fs/smb/server/transport_ipc.c
+index 2d30dc3ee..dcaac9306 100644
+--- a/fs/smb/server/transport_ipc.c
++++ b/fs/smb/server/transport_ipc.c
+@@ -14,6 +14,7 @@
+ #include <linux/socket.h>
+ #include <linux/workqueue.h>
+ #include <linux/overflow.h>
++#include <linux/fs_struct.h>
+ 
+ #include "vfs_cache.h"
+ #include "transport_ipc.h"
+@@ -312,6 +313,11 @@ static int ipc_server_config_on_startup(struct ksmbd_startup_request *req)
+ {
+ 	int ret;
+ 
++	/* Generic netlink runs this in the context of the process that sent it. */
++	if (server_conf.root.mnt)
++		path_put(&server_conf.root);
++	get_fs_root(current->fs, &server_conf.root);
++
+ 	ksmbd_set_fd_limit(req->file_max);
+ 	server_conf.flags = req->flags;
+ 	server_conf.signing = req->signing;
+diff --git a/fs/smb/server/vfs.c b/fs/smb/server/vfs.c
+index a3db77b3c..3cb5d9623 100644
+--- a/fs/smb/server/vfs.c
++++ b/fs/smb/server/vfs.c
+@@ -23,6 +23,7 @@
+ #include <linux/splice.h>
+ 
+ #include "glob.h"
++#include "server.h"
+ #include "oplock.h"
+ #include "connection.h"
+ #include "vfs.h"
+@@ -83,7 +84,7 @@ static int ksmbd_vfs_path_lookup(struct ksmbd_share_config *share_conf,
+ 			return -EINVAL;
+ 
+ 		pathname = share_conf->path;
+-		root_share_path = NULL;
++		root_share_path = server_conf.root.mnt ? &server_conf.root : NULL;
+ 	} else {
+ 		flags |= LOOKUP_BENEATH;
+ 	}
+@@ -709,7 +710,7 @@ int ksmbd_vfs_link(struct ksmbd_work *work, const char *oldname,
+ 	if (ksmbd_override_fsids(work))
+ 		return -ENOMEM;
+ 
+-	err = kern_path(oldname, LOOKUP_NO_SYMLINKS, &oldpath);
++	err = ksmbd_kern_path(oldname, LOOKUP_NO_SYMLINKS, &oldpath);
+ 	if (err) {
+ 		pr_err("cannot get linux path for %s, err = %d\n",
+ 		       oldname, err);
+diff --git a/fs/smb/server/vfs_cache.c b/fs/smb/server/vfs_cache.c
+index bde487fb3..48a266980 100644
+--- a/fs/smb/server/vfs_cache.c
++++ b/fs/smb/server/vfs_cache.c
+@@ -1361,7 +1361,7 @@ int ksmbd_validate_name_reconnect(struct ksmbd_share_config *share,
+ 	if (!pathname)
+ 		return -EACCES;
+ 
+-	ab_pathname = d_path(&fp->filp->f_path, pathname, PATH_MAX);
++	ab_pathname = ksmbd_d_path(&fp->filp->f_path, pathname, PATH_MAX);
+ 	if (IS_ERR(ab_pathname)) {
+ 		kfree(pathname);
+ 		return -EACCES;
+-- 
+2.53.0
+

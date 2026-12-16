@@ -1,0 +1,40 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Rust workspace of WSA-Rust. The C++ implementation it replaces (WSA-Next) lives in legacy/ and stays the
+# reference for behaviour until each crate reaches parity (docs/plan-migracion-rust.md).
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+authors = ["Marek Wesołowski (wesmar)"]
+repository = "https://github.com/rtaparay/wsa"
+rust-version = "1.100"
+publish = false
+
+# Microsoft's crates for Windows APIs (one version for the whole workspace). Each crate enables
+# the features it needs: `windows = { workspace = true, features = [...] }`.
+[workspace.dependencies]
+windows = "0.101.0"
+windows-sys = "0.101.0"
+windows-core = "0.101.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = "line-tables-only"
+
+[profile.dev]
+panic = "abort"

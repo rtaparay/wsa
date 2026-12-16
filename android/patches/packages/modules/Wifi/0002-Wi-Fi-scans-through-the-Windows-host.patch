@@ -1,0 +1,283 @@
+Wi-Fi scans through the Windows host while WSA-Rust bridges it.
+
+Apps that look for access points (to set up a device, or to tell where they are) found none:
+the VM has no Wi-Fi adapter. wsa-wifi (device/wsa/wsa_x86_64/wifi) now also keeps the access
+points of Windows' scans and has Windows scan on request, over /dev/socket/wsa_wifi. startScan
+asks for a scan and broadcasts SCAN_RESULTS_AVAILABLE_ACTION when it ends; getScanResults returns
+the access points of Windows' last scan, built from their information elements the way WifiNative
+builds the driver's, behind the same permission checks. Read only: nothing changes a network.
+
+diff --git a/service/java/com/android/server/wifi/WifiServiceImpl.java b/service/java/com/android/server/wifi/WifiServiceImpl.java
+index 9056a1d..27e62d9 100644
+--- a/service/java/com/android/server/wifi/WifiServiceImpl.java
++++ b/service/java/com/android/server/wifi/WifiServiceImpl.java
+@@ -1024,6 +1024,13 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+                     null);
+             mLastCallerInfoManager.put(WifiManager.API_START_SCAN, Process.myTid(),
+                     callingUid, Binder.getCallingPid(), packageName, true);
++            // WSA-Rust: without a Wi-Fi adapter, Windows scans (WsaWifiBridge), and
++            // SCAN_RESULTS_AVAILABLE_ACTION follows when it is done.
++            if (mActiveModeWarden.getWifiState() != WIFI_STATE_ENABLED
++                    && WsaWifiBridge.isActive()) {
++                WsaWifiBridge.startScan(mContext);
++                return true;
++            }
+             Boolean scanSuccess = mWifiThreadRunner.call(() ->
+                     mScanRequestProxy.startScan(callingUid, packageName), null,
+                     TAG + "#startScan");
+@@ -4827,6 +4834,15 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         try {
+             mWifiPermissionsUtil.enforceCanAccessScanResults(callingPackage, callingFeatureId,
+                     uid, null);
++            // WSA-Rust: without a Wi-Fi adapter, the access points of Windows' last scan. Read
++            // here, turned into ScanResults on the Wi-Fi thread like the driver's.
++            if (mActiveModeWarden.getWifiState() != WIFI_STATE_ENABLED
++                    && WsaWifiBridge.isActive()) {
++                final byte[] hostScan = WsaWifiBridge.readScan();
++                return new ParceledListSlice<>(mWifiThreadRunner.call(
++                        () -> WsaWifiBridge.toScanResults(hostScan), Collections.emptyList(),
++                        TAG + "#getScanResults"));
++            }
+             List<ScanResult> scanResults = mWifiThreadRunner.call(
+                     mScanRequestProxy::getScanResults, Collections.emptyList(),
+                     TAG + "#getScanResults");
+diff --git a/service/java/com/android/server/wifi/WsaWifiBridge.java b/service/java/com/android/server/wifi/WsaWifiBridge.java
+index 6111623..8ad6d5e 100644
+--- a/service/java/com/android/server/wifi/WsaWifiBridge.java
++++ b/service/java/com/android/server/wifi/WsaWifiBridge.java
+@@ -1,32 +1,68 @@
+ // WSA-Next © 2026 Marek Wesołowski - wesmar
+ package com.android.server.wifi;
+ 
++import android.annotation.NonNull;
+ import android.annotation.Nullable;
++import android.content.Context;
++import android.content.Intent;
++import android.net.LocalSocket;
++import android.net.LocalSocketAddress;
++import android.net.MacAddress;
++import android.net.wifi.ScanResult;
+ import android.net.wifi.SupplicantState;
+ import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiManager;
+ import android.net.wifi.WifiSsid;
++import android.os.SystemClock;
+ import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.util.Log;
+ 
++import com.android.server.wifi.hotspot2.NetworkDetail;
++import com.android.server.wifi.util.InformationElementUtil;
++
++import java.io.DataInputStream;
++import java.io.IOException;
+ import java.net.Inet4Address;
+ import java.net.InetAddress;
+ import java.net.NetworkInterface;
+ import java.net.SocketException;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.atomic.AtomicBoolean;
+ 
+ /**
+  * WSA-Rust: the Wi-Fi of the Windows host for apps that ask WifiManager. WSA's VM has no Wi-Fi
+  * adapter (its network is eth0), so Android's Wi-Fi stays disabled and apps that check it before
+- * they go online, or read the SSID to set up a device, stop there. wsa-wifi
+- * (device/wsa/wsa_x86_64/wifi) takes the connection Windows reports through WlanApi from
+- * WSA-Rust.exe over vsock and publishes it in sys.wsa.wifi.*; while the host is connected, Wi-Fi
+- * reads as enabled and connected to that network, with the address of eth0. Read only: nothing
+- * here changes a network, on Android or on Windows.
++ * they go online, read the SSID to set up a device, or look for access points, stop there.
++ * wsa-wifi (device/wsa/wsa_x86_64/wifi) takes what Windows reports through WlanApi from
++ * WSA-Rust.exe over vsock. It publishes the connection in sys.wsa.wifi.*; while the host is
++ * connected, Wi-Fi reads as enabled and connected to that network, with the address of eth0. It
++ * keeps the access points of Windows' scans and has Windows scan on request, over
++ * /dev/socket/wsa_wifi. Read only: nothing here changes a network, on Android or on Windows.
+  */
+ final class WsaWifiBridge {
++    private static final String TAG = "WsaWifiBridge";
+     private static final String BRIDGE = "sys.wsa.wifi.bridge";  // the host is connected
+     private static final String SSID = "sys.wsa.wifi.ssid";      // hex of the SSID bytes
+     private static final String INFO = "sys.wsa.wifi.info";      // bssid,rssi,MHz,Mbps,standard
+ 
++    // device/wsa/wsa_x86_64/wifi/protocol.h
++    private static final String SOCKET = "wsa_wifi";
++    private static final int MAGIC = 0x46575357;
++    private static final int VERSION = 2;
++    private static final int SCAN = 2;
++    private static final int SCAN_REQUEST = 3;
++    private static final int HEADER_SIZE = 12;
++    private static final int BSS_SIZE = 56;
++    private static final int MAX_PAYLOAD = 1 << 20;
++
++    private static final AtomicBoolean sScanning = new AtomicBoolean();
++
+     private WsaWifiBridge() {}
+ 
+     /** Whether WSA-Rust.exe reports the host's Wi-Fi. */
+@@ -62,6 +98,161 @@ final class WsaWifiBridge {
+         }
+     }
+ 
++    /**
++     * Has Windows scan. SCAN_RESULTS_AVAILABLE_ACTION follows when the scan ends, as after a scan
++     * of the driver; a request while one runs is answered by that one.
++     */
++    static void startScan(@NonNull Context context) {
++        if (!sScanning.compareAndSet(false, true)) return;
++        new Thread(() -> {
++            boolean updated = false;
++            try (LocalSocket socket = connect()) {
++                request(socket, SCAN_REQUEST);
++                updated = readHeader(new DataInputStream(socket.getInputStream())).getShort(4)
++                        == SCAN;
++            } catch (IOException e) {
++                Log.w(TAG, "Scan failed: " + e.getMessage());
++            } finally {
++                sScanning.set(false);
++                final Intent intent = new Intent(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
++                intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT);
++                intent.putExtra(WifiManager.EXTRA_RESULTS_UPDATED, updated);
++                context.sendBroadcastAsUser(intent, UserHandle.ALL, null,
++                        ScanRequestProxy.createBroadcastOptionsForScanResultsAvailable(updated));
++            }
++        }, "WsaWifiScan").start();
++    }
++
++    /** The records of Windows' last scan (protocol.h, Bss), empty without one. */
++    @NonNull
++    static byte[] readScan() {
++        try (LocalSocket socket = connect()) {
++            request(socket, SCAN);
++            final DataInputStream in = new DataInputStream(socket.getInputStream());
++            final ByteBuffer header = readHeader(in);
++            final int length = header.getInt(8);
++            if (header.getShort(4) != SCAN || length < 0 || length > MAX_PAYLOAD) return new byte[0];
++            final byte[] payload = new byte[length];
++            in.readFully(payload);
++            return payload;
++        } catch (IOException e) {
++            Log.w(TAG, "No scan results: " + e.getMessage());
++            return new byte[0];
++        }
++    }
++
++    /**
++     * The access points of {@link #readScan} as ScanResults, built from their information
++     * elements the way WifiNative builds the driver's. On the Wi-Fi thread: ScanDetail shares one
++     * builder.
++     */
++    @NonNull
++    static List<ScanResult> toScanResults(@NonNull byte[] scan) {
++        final List<ScanResult> results = new ArrayList<>();
++        final ByteBuffer records = ByteBuffer.wrap(scan).order(ByteOrder.LITTLE_ENDIAN);
++        final long nowMicros = SystemClock.elapsedRealtime() * 1000;
++        while (records.remaining() >= BSS_SIZE) {
++            final int rssi = records.getInt();
++            final int frequency = records.getInt();
++            final long ageMs = records.getInt() & 0xffffffffL;
++            final int capability = records.getShort() & 0xffff;
++            final int ieLength = records.getShort() & 0xffff;
++            final byte[] bssidBytes = new byte[6];
++            records.get(bssidBytes);
++            final int ssidLength = records.get() & 0xff;
++            records.get();  // reserved
++            final byte[] ssid = new byte[32];
++            records.get(ssid);
++            if (ssidLength > ssid.length || ieLength > records.remaining()) break;
++            final byte[] ieBytes = new byte[ieLength];
++            records.get(ieBytes);
++            final ScanResult result = toScanResult(Arrays.copyOf(ssid, ssidLength), bssidBytes,
++                    rssi, frequency, nowMicros - ageMs * 1000, capability, ieBytes);
++            if (result != null) results.add(result);
++        }
++        return results;
++    }
++
++    @Nullable
++    private static ScanResult toScanResult(byte[] ssid, byte[] bssidBytes, int rssi, int frequency,
++            long tsfMicros, int capability, byte[] ieBytes) {
++        final String bssid;
++        try {
++            bssid = MacAddress.fromBytes(bssidBytes).toString();
++        } catch (IllegalArgumentException e) {
++            return null;
++        }
++        final ScanResult.InformationElement[] ies =
++                InformationElementUtil.parseInformationElements(ieBytes);
++        final InformationElementUtil.Capabilities capabilities =
++                new InformationElementUtil.Capabilities();
++        capabilities.from(ies, capability, true /* OWE */, false /* RSN overriding */, frequency,
++                null /* unknown AKMs */);
++        final NetworkDetail networkDetail;
++        try {
++            networkDetail = new NetworkDetail(bssid, ies, null, frequency);
++        } catch (IllegalArgumentException e) {
++            return null;
++        }
++        final ScanDetail scanDetail = new ScanDetail(networkDetail, WifiSsid.fromBytes(ssid), bssid,
++                capabilities.generateCapabilitiesString(), rssi, frequency, tsfMicros, ies, null,
++                ieBytes);
++        final ScanResult result = scanDetail.getScanResult();
++        result.setWifiStandard(wifiStandard(networkDetail.getWifiMode()));
++        result.setApMldMacAddress(networkDetail.getMldMacAddress());
++        result.setApMloLinkId(networkDetail.getMloLinkId());
++        result.setAffiliatedMloLinks(networkDetail.getAffiliatedMloLinks());
++        return result;
++    }
++
++    // WifiNative.wifiModeToWifiStandard
++    private static int wifiStandard(int wifiMode) {
++        switch (wifiMode) {
++            case InformationElementUtil.WifiMode.MODE_11A:
++            case InformationElementUtil.WifiMode.MODE_11B:
++            case InformationElementUtil.WifiMode.MODE_11G:
++                return ScanResult.WIFI_STANDARD_LEGACY;
++            case InformationElementUtil.WifiMode.MODE_11N:
++                return ScanResult.WIFI_STANDARD_11N;
++            case InformationElementUtil.WifiMode.MODE_11AC:
++                return ScanResult.WIFI_STANDARD_11AC;
++            case InformationElementUtil.WifiMode.MODE_11AX:
++                return ScanResult.WIFI_STANDARD_11AX;
++            case InformationElementUtil.WifiMode.MODE_11BE:
++                return ScanResult.WIFI_STANDARD_11BE;
++            default:
++                return ScanResult.WIFI_STANDARD_UNKNOWN;
++        }
++    }
++
++    private static LocalSocket connect() throws IOException {
++        final LocalSocket socket = new LocalSocket();
++        try {
++            socket.connect(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.RESERVED));
++        } catch (IOException e) {
++            socket.close();
++            throw e;
++        }
++        return socket;
++    }
++
++    private static void request(LocalSocket socket, int type) throws IOException {
++        final ByteBuffer header = ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
++        header.putInt(MAGIC).putShort((short) type).putShort((short) VERSION).putInt(0);
++        socket.getOutputStream().write(header.array());
++    }
++
++    // magic at 0, type at 4, version at 6, length at 8
++    private static ByteBuffer readHeader(DataInputStream in) throws IOException {
++        final byte[] bytes = new byte[HEADER_SIZE];
++        in.readFully(bytes);
++        final ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
++        if (header.getInt(0) != MAGIC || header.getShort(6) != VERSION) {
++            throw new IOException("wsa-wifi speaks another protocol");
++        }
++        return header;
++    }
++
+     @Nullable
+     private static InetAddress eth0Address() {
+         try {

@@ -1,0 +1,9 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Windows drives and folders in Android (device/wsa/wsa_x86_64/folders): mounts what WSA-Rust on
+# Windows shares at /sdcard/PC. It waits on vsock; nothing is mounted until Windows shares something.
+# It runs as media_rw, the owner of /sdcard's files; SYS_ADMIN is for mount(2) and umount(2).
+service wsa-folders /system_ext/bin/wsa-folders
+    class main
+    user media_rw
+    group media_rw
+    capabilities SYS_ADMIN

@@ -1,0 +1,26 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# KernelSU-Next mode (wsa-kernelsu.sh): kernelsu.ko and ksud start where KernelSU-Next's own init
+# script starts them - before zygote. The script does nothing unless WSA-Rust on Windows put the
+# KernelSU-Next manager and the flag "enabled" into /data/adb/wsa-kernelsu.
+
+on post-fs-data
+    mkdir /data/adb/wsa-kernelsu 0700 root root
+    exec - root root -- /system_ext/bin/wsa-kernelsu post-fs-data
+
+on nonencrypted
+    exec - root root -- /system_ext/bin/wsa-kernelsu services
+
+on property:vold.decrypt=trigger_restart_framework
+    exec - root root -- /system_ext/bin/wsa-kernelsu services
+
+on property:sys.boot_completed=1
+    exec_background - root root -- /system_ext/bin/wsa-kernelsu boot-completed
+
+# A start that Android shuts down on purpose has not failed. WSA's stop, which WSA-Rust uses for
+# every restart of Android (a changed setting, an update), ends in init through sys.powerctl even
+# early in a start ("shutdown,_host_requested."), and init runs this before it powers off. A crash
+# of the VM never gets here, and neither does a start held up in wsa-kernelsu post-fs-data: init
+# runs no action while an exec is running. Without this, two settings switched in a row restarted
+# Android twice during one start, and that held KernelSU-Next off for nothing.
+on shutdown
+    rm /data/adb/wsa-kernelsu/starts

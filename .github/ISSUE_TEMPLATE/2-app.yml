@@ -1,0 +1,91 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+name: An app or game doesn't work
+description: An Android app or game crashes, shows a black screen, has no sound or controls, or won't install.
+title: "App: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        WSA-Next is made by one person on one laptop ([how, and why releases come in batches](https://github.com/wesmar/wsa-next/discussions/44)). Every report gets read, and fixes go out with the next release.
+
+        Only the app's name and what goes wrong are needed. Fill in the rest if you can and skip what you're not sure about.
+
+        A heads-up: WSA-Rust is built for everyday apps and tools, not as a gaming emulator. It does not pass Play Protect / Play Integrity and will not bypass anti-cheat or emulator detection. Read [what WSA-Rust supports and does not support](https://github.com/wesmar/wsa-next/discussions/92) before reporting a game. Clean apps that crash or hit a real platform bug are always welcome.
+
+  - type: input
+    id: app
+    attributes:
+      label: App or game
+      description: The name, and where it came from, like Google Play or an APK from a website. The package name too, if you know it.
+      placeholder: e.g. Some Game from Google Play
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What goes wrong, and when?
+      description: |
+        At start, after a login, in a menu, after some minutes of play? A screenshot or a short video helps.
+        Graphics problem? Switch **OpenGL ES 3.1 (experimental)** or **Vulkan for Android apps (experimental)** in WSA-Rust's **Android** menu the other way and say if it changed anything.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: Closest match
+      multiple: true
+      options:
+        - Crashes or closes at start
+        - Black, white or frozen screen
+        - Graphics glitches
+        - No sound or broken sound
+        - Touch, keyboard, mouse or controller problems
+        - Won't install or update
+        - Says the device isn't supported or certified
+        - Something else
+        - Not sure
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Your PC
+      options:
+        - Windows 11 on x64 (Intel or AMD)
+        - Windows on ARM (Snapdragon X)
+        - Windows 10 (legacy build)
+        - Not sure
+
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `WSA-Rust.exe status`
+      description: |
+        It tells me the WSA-Rust and Android versions, the Windows build and your graphics switches in one go. Run this in PowerShell and paste what it prints:
+        ```
+        & "C:\Program Files\WSA\WSA-Rust.exe" status
+        ```
+        No PowerShell? Then just write the version from **Help › About WSA-Rust**.
+      render: text
+
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU and GPU
+      description: Skip it if you don't know.
+      placeholder: e.g. AMD Ryzen 7 7840U, Radeon 780M
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Android's log
+      description: |
+        It helps the most. Start the app, let it fail, then paste this into Explorer's address bar:
+        ```
+        %LOCALAPPDATA%\Packages\MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe\LocalState\diagnostics
+        ```
+        Zip the newest `.log` file from `logcat` together with the folders `anr`, `anr_staging`, `tombstones` and `tombstones_staging`, and drag the zip in here. Not the whole `logcat` folder: it keeps every start and grows to hundreds of MB.
+
+        Logs can contain app names and account details. Skim them first if that matters to you.

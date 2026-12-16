@@ -1,0 +1,68 @@
+[package]
+name = "wsa-core"
+description = "Install, update, uninstall, backup and release verification of WSA-Rust, and the WSA package registration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# The release manifest, the installed state (wsa-rust.json), the plan and its download order.
+wsa-manifest = { path = "../wsa-manifest" }
+# Streaming zstd / SHA-256 / tar of the components (the engine; this crate brings the Windows sink).
+wsa-unpack = { path = "../wsa-unpack" }
+# IDS_* string ids: every message is an id with arguments, rendered in the caller's language.
+wsa-lang = { path = "../wsa-lang" }
+# The vsock ports of the bridges whose leftover service registrations a total removal deletes.
+wsa-proto = { path = "../wsa-proto" }
+# Downloads (WinHTTP), fetches of the manifest and of GitHub's release lists, file digests.
+wsa-net = { path = "../wsa-net" }
+# Errors, settings, signature and catalog checks, digest cache, WMI, COM apartments.
+wsa-win = { path = "../wsa-win" }
+# WSA's VM (find, stop) and the cancellation type shared by the app.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# backup.json as the C++ Json::Write put it (keys in order, two-space indent); same version as wsa-manifest.
+serde_json = "1.0.157"
+windows-sys = { workspace = true, features = [
+  "Wdk_System_SystemServices",
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_ApplicationInstallationAndServicing",
+  "Win32_System_Com",
+  "Win32_System_IO",
+  "Win32_System_Registry",
+  "Win32_System_RestartManager",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+] }
+# WinRT (package manager, the package's LocalSettings) and the shell link COM interfaces.
+windows = { workspace = true, features = [
+  "ApplicationModel",
+  "Foundation",
+  "Foundation_Collections",
+  "Management_Core",
+  "Management_Deployment",
+  "Storage",
+  "Storage_Search",
+  "System",
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
+windows-core = { workspace = true }
+
+[lints]
+workspace = true

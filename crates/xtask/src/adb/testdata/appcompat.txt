@@ -1,0 +1,61 @@
+# Answers of a fake adb, as in collect.txt.
+>>> root
+adbd is already running as root
+>>> shell pm list packages -3
+package:com.works
+package:com.hidden.window
+package:com.arm
+package:com.arm32
+package:com.java
+package:com.crash.dies
+>>> shell dumpsys package com.works | grep -m1 primaryCpuAbi
+    primaryCpuAbi=x86_64
+>>> shell dumpsys package com.works | grep -m1 versionName
+    versionName=1.2.3
+>>> shell pidof com.works
+4321 4400
+>>> shell cat /proc/4321/maps
+7f00-7f01 r-xp 00000000 fd:00 1 /system/lib64/libndk_translation.so
+>>> shell logcat -d
+12-15 10:00:00.000  1 1 I ActivityManager: Start proc
+12-15 10:00:01.000  1 1 I ActivityManager: Displayed
+>>> shell logcat -d -b crash | grep -c 'FATAL EXCEPTION'
+0
+>>> shell logcat -d | grep -c 'Fatal signal'
+0
+>>> shell dumpsys package com.hidden.window | grep -m1 primaryCpuAbi
+    primaryCpuAbi=x86
+>>> shell dumpsys package com.hidden.window | grep -m1 versionName
+    versionName=4.0 beta
+>>> shell pidof com.hidden.window
+77
+>>> shell cat /proc/77/maps
+>>> shell dumpsys package com.arm | grep -m1 primaryCpuAbi
+    primaryCpuAbi=arm64-v8a
+>>> shell dumpsys package com.arm | grep -m1 versionName
+    versionName=10
+>>> shell pidof com.arm
+78
+>>> shell cat /proc/78/maps
+7f00-7f01 r-xp 00000000 fd:00 1 /system/bin/arm64/linker64
+7f02-7f03 r-xp 00000000 fd:00 1 /system/lib64/libhoudini.so
+>>> shell dumpsys package com.arm32 | grep -m1 primaryCpuAbi
+    primaryCpuAbi=armeabi-v7a
+>>> shell dumpsys package com.arm32 | grep -m1 versionName
+    versionName=3
+>>> shell pidof com.arm32
+79
+>>> shell cat /proc/79/maps
+7f02-7f03 r-xp 00000000 fd:00 1 /system/lib/arm/libc.so
+>>> shell dumpsys package com.java | grep -m1 primaryCpuAbi
+    primaryCpuAbi=null
+>>> shell dumpsys package com.java | grep -m1 versionName
+    versionName=9
+>>> shell pidof com.java
+80
+>>> shell cat /proc/80/maps
+>>> shell dumpsys package com.crash.dies | grep -m1 primaryCpuAbi
+    primaryCpuAbi=arm64-v8a
+>>> shell dumpsys package com.crash.dies | grep -m1 versionName
+    versionName=0.1
+>>> shell pidof com.crash.dies

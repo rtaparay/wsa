@@ -1,0 +1,6 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# The keymapper's touchscreen (device/wsa/wsa_x86_64/touch): /dev/uinput belongs to group uhid.
+service wsa-touch /system_ext/bin/wsa-touch
+    class main
+    user system
+    group uhid

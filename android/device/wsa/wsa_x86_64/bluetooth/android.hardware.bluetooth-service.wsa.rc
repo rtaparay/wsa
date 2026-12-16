@@ -1,0 +1,14 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+service bluetooth-wsa /system_ext/bin/hw/android.hardware.bluetooth-service.wsa
+    class hal
+    user bluetooth
+    group bluetooth
+    task_profiles HighPerformance
+
+# A2DP source and the headset profile (#12): headphones that Windows has connected count as
+# connected there, so that companion apps find them (Sennheiser Smart Control Plus gives up when
+# either profile is missing); their audio and calls stay with Windows (WSA has no Bluetooth audio
+# HAL, and neither service routes anything to them). Read by the Bluetooth app when it starts.
+on early-boot
+    setprop bluetooth.profile.a2dp.source.enabled true
+    setprop bluetooth.profile.hfp.ag.enabled true

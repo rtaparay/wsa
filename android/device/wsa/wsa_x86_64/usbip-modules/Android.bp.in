@@ -1,0 +1,16 @@
+// Kbuild output staged by scripts/android/build.sh. Do not strip or relink the modules.
+prebuilt_etc {
+    name: "wsa-usbip-core",
+    src: "usbip-core.ko",
+    filename_from_src: true,
+    sub_dir: "usbip",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "wsa-vhci-hcd",
+    src: "vhci-hcd.ko",
+    filename_from_src: true,
+    sub_dir: "usbip",
+    system_ext_specific: true,
+}

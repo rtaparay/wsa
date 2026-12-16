@@ -1,0 +1,73 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/AuthContainerView.java b/packages/SystemUI/src/com/android/systemui/biometrics/AuthContainerView.java
+index b65371183..6e6a84e4b 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/AuthContainerView.java
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/AuthContainerView.java
+@@ -26,7 +26,10 @@ import android.animation.Animator;
+ import android.annotation.IntDef;
+ import android.annotation.NonNull;
+ import android.annotation.Nullable;
++import android.app.ActivityManager;
++import android.app.ActivityTaskManager;
+ import android.app.AlertDialog;
++import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.res.Configuration;
+ import android.graphics.PixelFormat;
+@@ -193,6 +196,9 @@ public class AuthContainerView extends LinearLayout
+ 
+         @Override
+         public void onUserCanceled() {
++            if (wsaIgnoresCancel("cancel")) {
++                return;
++            }
+             sendEarlyUserCanceled();
+             animateAway(AuthDialogCallback.DISMISSED_USER_CANCELED);
+         }
+@@ -246,6 +252,9 @@ public class AuthContainerView extends LinearLayout
+ 
+     @Override
+     public void onCredentialAborted() {
++        if (wsaIgnoresCancel("credential abort")) {
++            return;
++        }
+         sendEarlyUserCanceled();
+         animateAway(AuthDialogCallback.DISMISSED_USER_CANCELED);
+     }
+@@ -393,10 +402,37 @@ public class AuthContainerView extends LinearLayout
+ 
+     @VisibleForTesting
+     public void onBackInvoked() {
++        if (wsaIgnoresCancel("back")) {
++            return;
++        }
+         sendEarlyUserCanceled();
+         animateAway(AuthDialogCallback.DISMISSED_USER_CANCELED);
+     }
+ 
++    // WSA-Rust (#13): WSA-Rust's fingerprint HAL answers this prompt with Windows Hello, in a
++    // Windows dialog of its own. When that dialog takes the Windows focus, WSA's task manager
++    // (WsaTaskManager) puts its placeholder activity in front, and what Windows sends Android then
++    // reached this prompt as a cancel within a second: the PIN typed in Windows Hello answered a
++    // prompt that was gone. While Android's windows have no Windows focus nobody cancels here on
++    // purpose, so such a cancel is ignored; Windows Hello's own Cancel still ends the prompt
++    // through the HAL, and back or Cancel work again as soon as Android has the focus.
++    private static final ComponentName WSA_PLACEHOLDER = new ComponentName(
++            "com.microsoft.windows.homeapp", "com.microsoft.windows.placeholder.PlaceholderActivity");
++
++    private boolean wsaIgnoresCancel(String how) {
++        boolean elsewhere = false;
++        try {
++            final List<ActivityManager.RunningTaskInfo> tasks =
++                    ActivityTaskManager.getInstance().getTasks(1);
++            elsewhere = !tasks.isEmpty() && WSA_PLACEHOLDER.equals(tasks.get(0).topActivity);
++        } catch (RuntimeException e) {
++            Log.w(TAG, "WSA-Rust: no task list", e);
++        }
++        Log.i(TAG, "WSA-Rust: " + how + (elsewhere
++                ? " ignored, the Windows focus is outside Android" : " accepted"));
++        return elsewhere;
++    }
++
+     void sendEarlyUserCanceled() {
+         mConfig.mCallback.onSystemEvent(
+                 BiometricConstants.BIOMETRIC_SYSTEM_EVENT_EARLY_USER_CANCEL, getRequestId());

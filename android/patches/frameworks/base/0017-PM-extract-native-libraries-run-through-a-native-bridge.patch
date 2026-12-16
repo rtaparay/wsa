@@ -1,0 +1,68 @@
+PM: extract native libraries that run through a native bridge.
+
+Apps may keep their native libraries uncompressed in the APK (extractNativeLibs=false), and the
+package manager then leaves the app's library folder empty. ARM-only apps on WSA's x86_64 run
+through the native bridge, and loaders such as React Native's SoLoader look for their libraries in
+that folder, and inside the APK only under the device's own ABI (lib/x86_64): Memrise from Google
+Play died in Application.onCreate with "couldn't find DSO to load: libreactnative.so" (#184), and
+started once its arm64-v8a libraries were in lib/arm64. Libraries of an ABI that runs through the
+bridge (ro.dalvik.vm.isa.<isa> set, as getNativelySupportedAbis in PackageAbiHelperImpl reads it)
+are now extracted at install, whatever the APK asks for. Every session install (Google Play, adb
+install, WSA-Rust's APK installer) and an app update go through copyNativeBinariesForSupportedAbi.
+Native ABIs keep the APK's choice; a build without a native bridge (wsa_arm64) is unchanged.
+
+diff --git a/core/java/com/android/internal/content/NativeLibraryHelper.java b/core/java/com/android/internal/content/NativeLibraryHelper.java
+--- a/core/java/com/android/internal/content/NativeLibraryHelper.java
++++ b/core/java/com/android/internal/content/NativeLibraryHelper.java
+@@ -36,6 +36,7 @@ import android.os.Build;
+ import android.os.IBinder;
+ import android.os.SELinux;
+ import android.os.ServiceManager;
++import android.os.SystemProperties;
+ import android.os.incremental.IIncrementalService;
+ import android.os.incremental.IncrementalManager;
+ import android.os.incremental.IncrementalStorage;
+@@ -202,9 +203,14 @@ public class NativeLibraryHelper {
+      *         error code from that class if not
+      */
+     public static int copyNativeBinaries(Handle handle, File sharedLibraryDir, String abi) {
++        return copyNativeBinaries(handle, sharedLibraryDir, abi, handle.extractNativeLibs);
++    }
++
++    private static int copyNativeBinaries(Handle handle, File sharedLibraryDir, String abi,
++            boolean extractNativeLibs) {
+         for (long apkHandle : handle.apkHandles) {
+             int res = nativeCopyNativeBinaries(apkHandle, sharedLibraryDir.getPath(), abi,
+-                    handle.extractNativeLibs, handle.debuggable);
++                    extractNativeLibs, handle.debuggable);
+             if (res != INSTALL_SUCCEEDED) {
+                 return res;
+             }
+@@ -369,7 +375,13 @@ public class NativeLibraryHelper {
+ 
+         // Even if extractNativeLibs is false, we still need to check if the native libs in the APK
+         // are valid. This is done in the native code.
+-        int copyRet = copyNativeBinaries(handle, subDir, supportedAbi);
++        //
++        // Libraries of an ABI that runs through the native bridge are extracted even then. Loaders
++        // such as React Native's SoLoader look for them in the app's library folder, and inside
++        // the APK only under the device's own ABI (lib/x86_64 on WSA), so an ARM-only app that
++        // keeps its libraries in the APK found none and died at start.
++        int copyRet = copyNativeBinaries(handle, subDir, supportedAbi,
++                handle.extractNativeLibs || runsThroughNativeBridge(supportedAbi));
+         if (copyRet != PackageManager.INSTALL_SUCCEEDED) {
+             return copyRet;
+         }
+@@ -377,6 +389,12 @@ public class NativeLibraryHelper {
+         return abi;
+     }
+ 
++    /** Whether code of this ABI runs through the native bridge (ro.dalvik.vm.isa.<isa> is set). */
++    private static boolean runsThroughNativeBridge(String abi) {
++        return !SystemProperties.get("ro.dalvik.vm.isa." + VMRuntime.getInstructionSet(abi))
++                .isEmpty();
++    }
++
+     public static int copyNativeBinariesWithOverride(Handle handle, File libraryRoot,
+             String abiOverride, boolean isIncremental) {
+         try {

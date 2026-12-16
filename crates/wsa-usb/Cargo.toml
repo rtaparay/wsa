@@ -1,0 +1,48 @@
+[package]
+name = "wsa-usb"
+description = "USB devices for Android: PnP inventory, WinUSB driver switching and the USB/IP bridge (WSUB)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# The sans-IO USB/IP exporter (UsbDevice, Exporter, RawDevice) and the attach lifecycle.
+wsa-usbip = { path = "../wsa-usbip" }
+# The WSUB vsock port.
+wsa-proto = { path = "../wsa-proto" }
+# WSA's VM, Hyper-V sockets and StopToken.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# REG_KEY, elevation, UTF-16 helpers.
+wsa-win = { path = "../wsa-win" }
+# The product name (Windows object names), the log hook and user-visible messages.
+wsa-core = { path = "../wsa-core" }
+# IDS_USB_* string ids.
+wsa-lang = { path = "../wsa-lang" }
+windows-sys = { workspace = true, features = [
+  "Win32_Devices_Communication",
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_HumanInterfaceDevice",
+  "Win32_Devices_Properties",
+  "Win32_Devices_Usb",
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_Pipes",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

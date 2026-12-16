@@ -1,0 +1,38 @@
+MediaProvider: keep the media scan out of PC, the Windows drives and folders.
+
+wsa-folders mounts the Windows drives and folders the user shares under
+/storage/emulated/0/PC over 9P. The folder has a .nomedia file, but that keeps a
+scan out only while the file holds the folder's path: an empty one, or any app
+writing below PC (MediaProvider then marks the folder dirty), makes the next scan
+walk every shared drive, which takes hours on a full disk and slows everything
+that waits on MediaProvider. Treat PC like Android/data: not scannable at all.
+
+diff --git a/src/com/android/providers/media/scan/ModernMediaScanner.java b/src/com/android/providers/media/scan/ModernMediaScanner.java
+index 066fbd7..2b88f72 100644
+--- a/src/com/android/providers/media/scan/ModernMediaScanner.java
++++ b/src/com/android/providers/media/scan/ModernMediaScanner.java
+@@ -217,6 +217,11 @@ public class ModernMediaScanner implements MediaScanner {
+     private static final boolean IS_ARC =
+             SystemProperties.getBoolean("ro.boot.container", false);
+ 
++    // WSA-Rust: PC in the primary storage holds the Windows drives and folders that wsa-folders
++    // mounts over 9P, and everything below it.
++    private static final Pattern PATTERN_WSA_PC =
++            Pattern.compile("(?i)^/storage/emulated/[0-9]+/PC(?:/.*)?$");
++
+     @NonNull
+     private final Context mContext;
+     private final DrmManagerClient mDrmClient;
+@@ -1961,6 +1966,12 @@ public class ModernMediaScanner implements MediaScanner {
+             return false;
+         }
+ 
++        if (PATTERN_WSA_PC.matcher(dir.getAbsolutePath()).matches()) {
++            // WSA-Rust: whole Windows drives. Their .nomedia alone does not keep a scan out: an
++            // app writing there marks the folder dirty, and the next scan would walk the drives.
++            return false;
++        }
++
+         final File nomedia = new File(dir, ".nomedia");
+ 
+         // Handle well-known paths that should always be visible or invisible,

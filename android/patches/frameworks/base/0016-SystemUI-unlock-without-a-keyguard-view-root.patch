@@ -1,0 +1,66 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java b/packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java
+index 9f13160..06ee9d5 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java
+@@ -98,6 +98,7 @@ import android.view.SurfaceControl.Transaction;
+ import android.view.SyncRtSurfaceTransactionApplier;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.view.ViewRootImpl;
+ import android.view.WindowManager;
+ import android.view.WindowManagerPolicyConstants;
+ import android.view.animation.Animation;
+@@ -3106,7 +3107,11 @@ public class KeyguardViewMediator implements CoreStartable, Dumpable,
+                         && mPM.isInteractive(), WakeAndUnlockUpdateReason.HIDE);
+             }
+ 
+-            if (mBootCompleted && ((mShowing && !mOccluded) || mUnlockingAndWakingFromDream)) {
++            // Without a view root (WSA: the lock screen has no view, apps are Windows windows)
++            // leave as an occluded lock screen does. The going-away animation needs the views:
++            // it waited 10 s for WM to give up and then crashed in ScrimController.
++            if (mBootCompleted && ((mShowing && !mOccluded) || mUnlockingAndWakingFromDream)
++                    && isViewRootReady()) {
+                 if (mUnlockingAndWakingFromDream) {
+                     Log.d(TAG, "hiding keyguard before waking from dream");
+                 }
+@@ -3292,9 +3297,11 @@ public class KeyguardViewMediator implements CoreStartable, Dumpable,
+                     }
+ 
+                     // TODO(bc-unlock): Sample animation, just to apply alpha animation on the app.
++                    final ViewRootImpl viewRoot =
++                            mKeyguardViewControllerLazy.get().getViewRootImpl();
+                     final SyncRtSurfaceTransactionApplier applier =
+                             new SyncRtSurfaceTransactionApplier(
+-                                    mKeyguardViewControllerLazy.get().getViewRootImpl().getView());
++                                    viewRoot != null ? viewRoot.getView() : null);
+                     final RemoteAnimationTarget primary = apps[0];
+                     ValueAnimator anim = ValueAnimator.ofFloat(0, 1);
+                     anim.setDuration(400 /* duration */);
+@@ -3372,8 +3379,14 @@ public class KeyguardViewMediator implements CoreStartable, Dumpable,
+     }
+ 
+     private Configuration.Builder createInteractionJankMonitorConf(int cuj, @Nullable String tag) {
+-        final Configuration.Builder builder = Configuration.Builder.withView(
+-                cuj, mKeyguardViewControllerLazy.get().getViewRootImpl().getView());
++        // A keyguard view controller may have no view root: in the Windows Subsystem for Android
++        // the apps are Windows windows and the lock screen has no view of its own. Unlocking then
++        // went through here and crashed SystemUI. A builder without a surface fails its validation
++        // instead, and InteractionJankMonitor.begin() only logs that it measures nothing.
++        final ViewRootImpl viewRoot = mKeyguardViewControllerLazy.get().getViewRootImpl();
++        final Configuration.Builder builder = viewRoot != null && viewRoot.getView() != null
++                ? Configuration.Builder.withView(cuj, viewRoot.getView())
++                : Configuration.Builder.withSurface(cuj, mContext, null /* surfaceControl */, mHandler);
+ 
+         return tag != null ? builder.setTag(tag) : builder;
+     }
+@@ -4123,6 +4136,10 @@ public class KeyguardViewMediator implements CoreStartable, Dumpable,
+                     throws RemoteException {
+                 if (!isViewRootReady()) {
+                     Log.w(TAG, "Skipping remote animation - view root not ready");
++                    // The transition still has to finish: until it does, WM Shell holds every
++                    // later transition, and a window shown over the lock screen (WSA-Rust's
++                    // unlock window) never got the input focus.
++                    finishedCallback.onAnimationFinished();
+                     return;
+                 }
+ 

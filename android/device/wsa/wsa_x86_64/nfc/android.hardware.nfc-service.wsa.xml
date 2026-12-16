@@ -1,0 +1,8 @@
+<manifest version="1.0" type="framework">
+    <hal format="aidl">
+        <name>android.hardware.nfc</name>
+        <!-- Android 15 links V2-ndk but exposes frozen V1 in release builds. -->
+        <version>1</version>
+        <fqname>INfc/default</fqname>
+    </hal>
+</manifest>

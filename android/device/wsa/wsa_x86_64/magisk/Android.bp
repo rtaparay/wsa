@@ -1,0 +1,36 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Magisk mode: root for apps through Magisk, started before zygote (wsa-magisk.sh). Debuggable
+// builds only (PRODUCT_PACKAGES_DEBUG): it runs in su, the root domain AOSP keeps for them.
+
+sh_binary {
+    name: "wsa-magisk",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    src: "wsa-magisk.sh",
+    filename: "wsa-magisk",
+    system_ext_specific: true,
+    init_rc: ["wsa-magisk.rc"],
+}
+
+// The same in Rust (device/wsa/common/rust/README.md): same name, path, init script and SELinux
+// label, so the policy that moves it to su does not change.
+rust_binary {
+    name: "wsa-magisk_rust",
+    stem: "wsa-magisk",
+    crate_name: "wsa_magisk",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["wsa-magisk.rc"],
+    rustlibs: ["libwsa_rootmode"],
+}
+
+rust_test_host {
+    name: "wsa-magisk_rust_test",
+    crate_name: "wsa_magisk_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+    rustlibs: ["libwsa_rootmode_fake"],
+}

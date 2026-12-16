@@ -1,0 +1,46 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// The Windows host's Wi-Fi for Android: WSA-Rust.exe sends the connection and the scans Windows
+// reports over vsock (port "WSWF"); wsa-wifi hands them to the Wi-Fi service (packages/modules/Wifi
+// patch 0001).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "wsa-wifi",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    system_ext_specific: true,
+    init_rc: ["wsa-wifi.rc"],
+    srcs: ["wifi.cpp"],
+    shared_libs: [
+        "libcutils",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+// The same daemon in Rust (device/wsa/common/rust/README.md).
+rust_binary {
+    name: "wsa-wifi_rust",
+    stem: "wsa-wifi",
+    crate_name: "wsa_wifi",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["wsa-wifi.rc"],
+}
+
+rust_test_host {
+    name: "wsa-wifi_rust_test",
+    crate_name: "wsa_wifi_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+}

@@ -1,0 +1,103 @@
+{
+  "collected": "2026-12-15T11:22:16.8685980-05:00",
+  "device": {
+    "fingerprint": "WSA/wsa_x86_64/wsa:15/AP4A/20261212.3:userdebug/test-keys",
+    "abis": "x86_64,x86,arm64-v8a,armeabi-v7a",
+    "density": "240",
+    "languages": [
+      "en-US",
+      "es-PE",
+      "pl-PL"
+    ]
+  },
+  "apps": [
+    {
+      "package": "com.android.chrome",
+      "versionCode": 710000033,
+      "versionName": "141.0.7100.33",
+      "imageDir": "/product/app/Chrome",
+      "imageVersion": 677826033,
+      "privappMissing": [],
+      "files": [
+        {
+          "name": "base.apk",
+          "size": 57,
+          "sha256": "7c57d952e065749e56aa20d69ca33b3965417784bdda26ea457e4f6282c0c0b2"
+        }
+      ]
+    },
+    {
+      "package": "com.android.vending",
+      "versionCode": 84800000,
+      "versionName": "48.0.00-29 [0] [PR] 800000000",
+      "imageDir": "/product/priv-app/Phonesky",
+      "imageVersion": 84370000,
+      "privappMissing": [],
+      "files": [
+        {
+          "name": "base.apk",
+          "size": 58,
+          "sha256": "b8b997aaf3b3bf5b6905f20b21b005897960afdeb4199f7b47d6929c43c89895"
+        },
+        {
+          "name": "split_config.pl.apk",
+          "size": 69,
+          "sha256": "615bff9911e107f07ed42211fdb722351b0273d234d1156ae85f0173c0f12fbd"
+        }
+      ]
+    },
+    {
+      "package": "com.google.android.gms",
+      "versionCode": 254130038,
+      "versionName": "25.41.30 (260400-820000000)",
+      "imageDir": "/product/priv-app/GmsCore",
+      "imageVersion": 244735035,
+      "privappMissing": [
+        "android.permission.FAKE_A",
+        "android.permission.FAKE.B"
+      ],
+      "files": [
+        {
+          "name": "base.apk",
+          "size": 68,
+          "sha256": "d66483e4777b9fc985bced401d68f8e019922e1f23adb5056c363d96702d7a05"
+        },
+        {
+          "name": "split_config.es.apk",
+          "size": 79,
+          "sha256": "f73b23c2abba6088dec89df246244e3ec39370cfc989a74394cd7800006fe23e"
+        },
+        {
+          "name": "split_config.x86_64.apk",
+          "size": 83,
+          "sha256": "e1cee76ece9cc5b3e499822c2ef427b106a1e8233f3ced86039b222095ec7056"
+        },
+        {
+          "name": "lib/x86_64/libgms.so",
+          "size": 80,
+          "sha256": "0e9b83ee737b2a899104eb67b28cd84818793d536f8bb87049f0d78e12cc37e4"
+        },
+        {
+          "name": "lib/x86/libgms.so",
+          "size": 77,
+          "sha256": "e832366b5be1d7abaa3643fa2b1c5e3fb5c65cbd5f66eaddb5becb21bee45cac"
+        }
+      ]
+    },
+    {
+      "package": "com.google.android.trichromelibrary",
+      "versionCode": 710000033,
+      "versionName": "141.0.7100.33",
+      "imageDir": "/product/app/TrichromeLibrary",
+      "imageVersion": 677826033,
+      "privappMissing": [],
+      "files": [
+        {
+          "name": "base.apk",
+          "size": 84,
+          "sha256": "cc7ba8d094307d29e774b322fe4f26ff5e73f5b4bedb9c24c4ebfe7966aacdfc"
+        }
+      ]
+    }
+  ]
+}

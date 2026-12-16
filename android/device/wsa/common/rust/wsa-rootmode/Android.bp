@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// What wsa-magisk_rust and wsa-kernelsu_rust share (../README.md): the steps init runs at boot as
+// root, their files, the programs of Android they use and their messages in the kernel's log.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Only as an rlib: the two programs link it statically.
+rust_library_rlib {
+    name: "libwsa_rootmode",
+    crate_name: "wsa_rootmode",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+    system_ext_specific: true,
+    srcs: ["src/lib.rs"],
+    rustlibs: ["liblibc"],
+}
+
+rust_test_host {
+    name: "libwsa_rootmode_test",
+    crate_name: "wsa_rootmode_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["src/lib.rs"],
+    rustlibs: ["liblibc"],
+}
+
+// With the stand-in for Android (src/fake.rs), for the two programs' unit tests only.
+rust_library_host_rlib {
+    name: "libwsa_rootmode_fake",
+    crate_name: "wsa_rootmode",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+    srcs: ["src/lib.rs"],
+    features: ["fake"],
+    rustlibs: ["liblibc"],
+}

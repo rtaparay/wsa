@@ -1,0 +1,84 @@
+EGL: core OpenGL ES names from their extension, and no garbage from unimplemented calls.
+
+Firefox flashed its page area white two or three times after every start (#123). Its WebRender
+loads glGetGraphicsResetStatus, the OpenGL ES 3.2 name. WSA's driver has only
+glGetGraphicsResetStatusEXT (GL_EXT_robustness), so the loader gave the entry gl_unimplemented, a
+void function: the caller read whatever the return register held (0xadeae5e1 on T14), took it for
+a reset, and rebuilt its renderer each time.
+
+The loader now also tries the EXT and KHR postfixes, as it already does with OES, so a core name
+reaches the extension it came from with the same arguments. gl_unimplemented returns zero, which
+for anything that returns a value means no reset, GL_FALSE or no pointer.
+
+diff --git a/opengl/libs/EGL/Loader.cpp b/opengl/libs/EGL/Loader.cpp
+index 7012df2..88e2d95 100644
+--- a/opengl/libs/EGL/Loader.cpp
++++ b/opengl/libs/EGL/Loader.cpp
+@@ -427,6 +427,22 @@ void Loader::init_api(void* dso,
+                 //ALOGD_IF(f, "found <%s> instead", scrap);
+             }
+         }
++        if (f == nullptr) {
++            // WSA-Rust: a core OpenGL ES 3.2 name that the driver has only as the extension it came
++            // from, with the same arguments: glGetGraphicsResetStatus is WSA's
++            // glGetGraphicsResetStatusEXT (GL_EXT_robustness), glTexBuffer its glTexBufferEXT.
++            ssize_t index = ssize_t(strlen(name)) - 3;
++            if (index > 0 && strcmp(name + index, "OES") && strcmp(name + index, "EXT") &&
++                strcmp(name + index, "KHR")) {
++                static const char* const kPostfixes[] = {"EXT", "KHR"};
++                for (const char* postfix : kPostfixes) {
++                    snprintf(scrap, SIZE, "%s%s", name, postfix);
++                    f = (__eglMustCastToProperFunctionPointerType)dlsym(dso, scrap);
++                    if (f == nullptr) f = getProcAddress(scrap);
++                    if (f != nullptr) break;
++                }
++            }
++        }
+         if (f == nullptr) {
+             //ALOGD("%s", name);
+             f = (__eglMustCastToProperFunctionPointerType)gl_unimplemented;
+diff --git a/opengl/libs/EGL/egl.cpp b/opengl/libs/EGL/egl.cpp
+index e5b9e14..d7c9b48 100644
+--- a/opengl/libs/EGL/egl.cpp
++++ b/opengl/libs/EGL/egl.cpp
+@@ -164,7 +164,10 @@ static pthread_mutex_t sLogPrintMutex = PTHREAD_MUTEX_INITIALIZER;
+ static std::chrono::steady_clock::time_point sLogPrintTime;
+ static constexpr std::chrono::seconds DURATION(1);
+ 
+-void gl_unimplemented() {
++// WSA-Rust: it stands in for functions that return a value too (glGetGraphicsResetStatus,
++// glMapBufferRange...), so it returns zero: no reset, GL_FALSE, no pointer. Returning nothing left
++// whatever the return register held, and Firefox took that for a GPU reset at every start.
++intptr_t gl_unimplemented() {
+     bool printLog = false;
+     auto now = std::chrono::steady_clock::now();
+     pthread_mutex_lock(&sLogPrintMutex);
+@@ -179,6 +182,7 @@ void gl_unimplemented() {
+             CallStack::log(LOG_TAG);
+         }
+     }
++    return 0;
+ }
+ 
+ void gl_noop() {}
+diff --git a/opengl/libs/EGL/egldefs.h b/opengl/libs/EGL/egldefs.h
+index 90a3c19..bc035ac 100644
+--- a/opengl/libs/EGL/egldefs.h
++++ b/opengl/libs/EGL/egldefs.h
+@@ -18,6 +18,7 @@
+ #define ANDROID_EGLDEFS_H
+ 
+ #include <log/log.h>
++#include <stdint.h>
+ 
+ #include "../hooks.h"
+ #include "egl_platform_entries.h"
+@@ -85,7 +86,7 @@ struct egl_connection_t {
+ extern gl_hooks_t gHooks[2];
+ extern gl_hooks_t gHooksNoContext;
+ extern pthread_key_t gGLWrapperKey;
+-extern "C" void gl_unimplemented();
++extern "C" intptr_t gl_unimplemented();
+ extern "C" void gl_noop();
+ extern const char* const gl_names[];
+ extern const char* const gl_names_1[];

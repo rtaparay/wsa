@@ -1,0 +1,548 @@
+From: Marek Wesolowski (wesmar) - WSA-Next
+Subject: [PATCH] Trace WSA EGL and Vulkan context lifetimes
+
+With angle_enable_trace=true on Windows, record selected gfxstream EGL and GLES
+calls in C:\Users\Public\wsa-angle-egl.txt. Also record Vulkan context creation
+and destruction, successful EGL cleanup calls, and queue-serial occupancy at
+allocation, release and exhaustion. Record EGL binding failures, Vulkan context
+errors and whether GL version and extension queries return a string. Lifecycle
+records include the Windows process ID and a monotonic tick so they can be correlated with zygote restart rounds.
+Requires angle-chromium-8037-vulkan-d3d11-interop.patch. Release builds leave
+these diagnostics disabled.
+
+diff --git a/src/common/wsa_egl_trace_writer.h b/src/common/wsa_egl_trace_writer.h
+new file mode 100644
+index 0000000..40354f7
+--- /dev/null
++++ b/src/common/wsa_egl_trace_writer.h
+@@ -0,0 +1,37 @@
++// WSA-Next (c) 2026 Marek Wesolowski - wesmar
++#ifndef COMMON_WSA_EGL_TRACE_WRITER_H_
++#define COMMON_WSA_EGL_TRACE_WRITER_H_
++
++#include "common/platform.h"
++
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++#    include <fstream>
++#    include <mutex>
++
++namespace wsa_trace
++{
++inline std::mutex &GetWriteMutex()
++{
++    static std::mutex lock;
++    return lock;
++}
++
++template <typename... Args>
++void Write(const Args &...args)
++{
++    std::lock_guard<std::mutex> guard(GetWriteMutex());
++    std::ofstream out("C:\\Users\\Public\\wsa-angle-egl.txt", std::ios::app);
++    out << '[' << GetCurrentThreadId() << "] ";
++    (out << ... << args);
++    out << '\n';
++}
++
++template <typename... Args>
++void WriteLifecycle(const Args &...args)
++{
++    Write("lifecycle tick=", GetTickCount64(), " pid=", GetCurrentProcessId(), " ", args...);
++}
++}  // namespace wsa_trace
++#endif
++
++#endif  // COMMON_WSA_EGL_TRACE_WRITER_H_
+diff --git a/src/libANGLE/renderer/vulkan/ContextVk.cpp b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+index e28b1fe..21bb90d 100644
+--- a/src/libANGLE/renderer/vulkan/ContextVk.cpp
++++ b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+@@ -14,6 +14,7 @@
+ #include "common/debug.h"
+ #include "common/system_utils.h"
+ #include "common/utilities.h"
++#include "common/wsa_egl_trace_writer.h"
+ #include "image_util/loadimage.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/Display.h"
+@@ -870,6 +871,10 @@ ContextVk::ContextVk(const gl::State &state, gl::ErrorSet *errorSet, vk::Rendere
+       mGraphicsDriverUniforms(renderer)
+ {
+     ANGLE_TRACE_EVENT0("gpu.angle", "ContextVk::ContextVk");
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++    wsa_trace::WriteLifecycle("context create vk=", static_cast<const void *>(this),
++                              " egl=", state.getContextID().value);
++#endif
+     ANGLE_UNSAFE_TODO({
+         memset(&mClearColorValue, 0, sizeof(mClearColorValue));
+         memset(&mClearDepthStencilValue, 0, sizeof(mClearDepthStencilValue));
+@@ -1241,7 +1246,12 @@ ContextVk::ContextVk(const gl::State &state, gl::ErrorSet *errorSet, vk::Rendere
+         getFeatures().forceSizePointerForBoundVertexBuffers.enabled || hasRobustAccess();
+ }
+ 
+-ContextVk::~ContextVk() {}
++ContextVk::~ContextVk()
++{
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++    wsa_trace::WriteLifecycle("context destroy vk=", static_cast<const void *>(this));
++#endif
++}
+ 
+ void ContextVk::onDestroy(const gl::Context *context)
+ {
+@@ -6993,6 +7003,11 @@ void ContextVk::handleError(VkResult errorCode,
+                             unsigned int line)
+ {
+     ASSERT(errorCode != VK_SUCCESS);
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++    wsa_trace::WriteLifecycle("context vk-error vk=", static_cast<const void *>(this),
++                              " egl=", mState.getContextID().value, " result=", errorCode,
++                              " function=", function, " line=", line);
++#endif
+ 
+     GLenum glErrorCode = DefaultGLErrorCode(errorCode);
+ 
+diff --git a/src/libANGLE/renderer/vulkan/vk_utils.cpp b/src/libANGLE/renderer/vulkan/vk_utils.cpp
+index 5ba010e..314f957 100644
+--- a/src/libANGLE/renderer/vulkan/vk_utils.cpp
++++ b/src/libANGLE/renderer/vulkan/vk_utils.cpp
+@@ -14,6 +14,7 @@
+ #include "common/unsafe_buffers.h"
+ 
+ #include "common/span.h"
++#include "common/wsa_egl_trace_writer.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/Display.h"
+ #include "libANGLE/renderer/vulkan/BufferVk.h"
+@@ -311,6 +312,15 @@ bool GetAvailableValidationLayers(const std::vector<VkLayerProperties> &layerPro
+ 
+ namespace vk
+ {
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++void QueueSerialIndexAllocator::writeOccupancy(const char *event, SerialIndex index, size_t used) const
++{
++    wsa_trace::WriteLifecycle("queue ", event, " allocator=", static_cast<const void *>(this),
++                              " index=", index, " used=", used, " capacity=",
++                              kMaxQueueSerialIndexCount);
++}
++#endif
++
+ namespace
+ {
+ constexpr gl::ShaderMap<PipelineStage> kPipelineStageShaderMap = {
+diff --git a/src/libANGLE/renderer/vulkan/vk_utils.h b/src/libANGLE/renderer/vulkan/vk_utils.h
+index ff6268d..3d60d76 100644
+--- a/src/libANGLE/renderer/vulkan/vk_utils.h
++++ b/src/libANGLE/renderer/vulkan/vk_utils.h
+@@ -284,11 +284,13 @@ class QueueSerialIndexAllocator final
+         {
+             ERR() << "Run out of queue serial index. All " << kMaxQueueSerialIndexCount
+                   << " indices are used.";
++            traceOccupancy("exhausted", kInvalidQueueSerialIndex);
+             return kInvalidQueueSerialIndex;
+         }
+         SerialIndex index = static_cast<SerialIndex>(mFreeIndexBitSetArray.first());
+         ASSERT(index < kMaxQueueSerialIndexCount);
+         mFreeIndexBitSetArray.reset(index);
++        traceOccupancy("allocate", index);
+         // Increase mLargestIndexEverAllocated to include the newly allocated index.
+         mLargestIndexEverAllocated = std::max<size_t>(mLargestIndexEverAllocated, index);
+         return index;
+@@ -300,6 +302,7 @@ class QueueSerialIndexAllocator final
+         ASSERT(index <= mLargestIndexEverAllocated);
+         ASSERT(!mFreeIndexBitSetArray.test(index));
+         mFreeIndexBitSetArray.set(index);
++        traceOccupancy("release", index);
+         // mLargestIndexEverAllocated is for optimization. Even if we released queueIndex, we may
+         // still have resources still have serial the index. Thus do not decrement
+         // mLargestIndexEverAllocated here. The only downside is that we may get into slightly less
+@@ -312,6 +315,18 @@ class QueueSerialIndexAllocator final
+     }
+ 
+   private:
++    void traceOccupancy([[maybe_unused]] const char *event,
++                        [[maybe_unused]] SerialIndex index) const
++    {
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++        writeOccupancy(event, index, kMaxQueueSerialIndexCount - mFreeIndexBitSetArray.count());
++#endif
++    }
++
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++    void writeOccupancy(const char *event, SerialIndex index, size_t used) const;
++#endif
++
+     angle::BitSetArray<kMaxQueueSerialIndexCount> mFreeIndexBitSetArray;
+     std::atomic<size_t> mLargestIndexEverAllocated;
+     angle::SimpleMutex mMutex;
+diff --git a/src/libGLESv2/egl_ext_stubs.cpp b/src/libGLESv2/egl_ext_stubs.cpp
+index f913557..70f1801 100644
+--- a/src/libGLESv2/egl_ext_stubs.cpp
++++ b/src/libGLESv2/egl_ext_stubs.cpp
+@@ -7,6 +7,7 @@
+ //
+ 
+ #include "libGLESv2/egl_ext_stubs_autogen.h"
++#include "libGLESv2/wsa_egl_trace.h"
+ 
+ #include "libANGLE/Device.h"
+ #include "libANGLE/Display.h"
+@@ -68,6 +69,7 @@ EGLImageKHR CreateImageKHR(Thread *thread,
+                            EGLClientBuffer buffer,
+                            const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreateImageKHR target=" + wsa_trace::Hex(target) + " buffer=" + wsa_trace::Ptr(buffer) + wsa_trace::Attribs(attributes));
+     gl::Context *context = display->getContext(contextID);
+ 
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(), "eglCreateImageKHR",
+@@ -112,6 +114,7 @@ EGLSurface CreatePlatformWindowSurfaceEXT(Thread *thread,
+                                           void *native_window,
+                                           const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreatePlatformWindowSurfaceEXT win=" + wsa_trace::Ptr(native_window) + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+                                           "eglCreatePlatformWindowSurfaceEXT", display,
+                                           EGL_NO_SURFACE);
+@@ -150,6 +153,7 @@ EGLSyncKHR CreateSyncKHR(Thread *thread,
+                          EGLenum type,
+                          const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreateSyncKHR type=" + wsa_trace::Hex(type) + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(), "eglCreateSyncKHR",
+                                           display, EGL_NO_SYNC);
+     egl::Sync *syncObject = nullptr;
+@@ -231,6 +235,7 @@ EGLDisplay GetPlatformDisplayEXT(Thread *thread,
+                                  void *native_display,
+                                  const AttributeMap &attribMap)
+ {
++    WSA_TRACE("eglGetPlatformDisplayEXT platform=" + wsa_trace::Hex(platform) + " native=" + wsa_trace::Ptr(native_display) + wsa_trace::Attribs(attribMap));
+     switch (platform)
+     {
+         case EGL_PLATFORM_ANGLE_ANGLE:
+@@ -428,6 +433,7 @@ EGLBoolean QueryDebugKHR(Thread *thread, EGLint attribute, EGLAttrib *value)
+ 
+ EGLBoolean QueryDeviceAttribEXT(Thread *thread, Device *dev, EGLint attribute, EGLAttrib *value)
+ {
++    WSA_TRACE("eglQueryDeviceAttribEXT attribute=" + wsa_trace::Hex(attribute));
+     ANGLE_EGL_TRY_RETURN(thread, dev->getAttribute(attribute, value), "eglQueryDeviceAttribEXT",
+                          GetDeviceIfValid(dev), EGL_FALSE);
+ 
+@@ -465,6 +471,7 @@ EGLBoolean QueryDisplayAttribEXT(Thread *thread,
+                                  EGLint attribute,
+                                  EGLAttrib *value)
+ {
++    WSA_TRACE("eglQueryDisplayAttribEXT attribute=" + wsa_trace::Hex(attribute));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+                                           "eglQueryDisplayAttribEXT", display, EGL_FALSE);
+     *value = display->queryAttrib(attribute);
+@@ -529,6 +536,7 @@ EGLBoolean QuerySurfacePointerANGLE(Thread *thread,
+                                     EGLint attribute,
+                                     void **value)
+ {
++    WSA_TRACE("eglQuerySurfacePointerANGLE attribute=" + wsa_trace::Hex(attribute));
+     Surface *eglSurface = display->getSurface(surfaceID);
+ 
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+@@ -712,6 +720,30 @@ EGLDeviceEXT CreateDeviceANGLE(Thread *thread,
+                                void *native_device,
+                                const EGLAttrib *attrib_list)
+ {
++    WSA_TRACE("eglCreateDeviceANGLE type=" + wsa_trace::Hex(device_type) + " native=" + wsa_trace::Ptr(native_device) + " attribs=" + wsa_trace::Ptr(attrib_list));
++#if defined(ANGLE_ENABLE_DEBUG_TRACE)
++    if (device_type == EGL_D3D11_DEVICE_ANGLE && native_device != nullptr)
++    {
++        auto *d3d = static_cast<ID3D11Device *>(native_device);
++        IDXGIDevice *dxgi = nullptr;
++        if (SUCCEEDED(d3d->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgi))))
++        {
++            IDXGIAdapter *adapter = nullptr;
++            if (SUCCEEDED(dxgi->GetAdapter(&adapter)))
++            {
++                DXGI_ADAPTER_DESC desc = {};
++                adapter->GetDesc(&desc);
++                std::wstring name(desc.Description);
++                WSA_TRACE("  adapter vendor=" + wsa_trace::Hex(desc.VendorId) + " device=" + wsa_trace::Hex(desc.DeviceId) +
++                          " luid=" + wsa_trace::Hex(desc.AdapterLuid.HighPart) + ":" + wsa_trace::Hex(desc.AdapterLuid.LowPart) +
++                          " featurelevel=" + wsa_trace::Hex(d3d->GetFeatureLevel()) + " flags=" + wsa_trace::Hex(d3d->GetCreationFlags()) +
++                          " name=" + std::string(name.begin(), name.end()));
++                adapter->Release();
++            }
++            dxgi->Release();
++        }
++    }
++#endif
+     Device *device = nullptr;
+     ANGLE_EGL_TRY_RETURN(thread, Device::CreateDevice(device_type, native_device, &device),
+                          "eglCreateDeviceANGLE", GetThreadIfValid(thread), EGL_NO_DEVICE_EXT);
+diff --git a/src/libGLESv2/egl_stubs.cpp b/src/libGLESv2/egl_stubs.cpp
+index f121c8b..6cbd72f 100644
+--- a/src/libGLESv2/egl_stubs.cpp
++++ b/src/libGLESv2/egl_stubs.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "common/unsafe_buffers.h"
+ #include "libGLESv2/egl_stubs_autogen.h"
++#include "libGLESv2/wsa_egl_trace.h"
+ 
+ #include "common/angle_version_info.h"
+ #include "libANGLE/Context.h"
+@@ -78,6 +79,7 @@ EGLBoolean ChooseConfig(Thread *thread,
+                         EGLint config_size,
+                         EGLint *num_config)
+ {
++    WSA_TRACE("eglChooseConfig" + wsa_trace::Attribs(attribMap));
+     ClipConfigs(display->chooseConfig(attribMap), configs, config_size, num_config);
+ 
+     thread->setSuccess();
+@@ -143,6 +145,7 @@ EGLContext CreateContext(Thread *thread,
+                          const AttributeMap &attributes)
+ {
+     gl::Context *sharedGLContext = display->getContext(sharedContextID);
++    WSA_TRACE("eglCreateContext shared=" + wsa_trace::Ptr(sharedGLContext) + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(), "eglCreateContext",
+                                           display, EGL_NO_CONTEXT);
+     gl::Context *context = nullptr;
+@@ -150,6 +153,8 @@ EGLContext CreateContext(Thread *thread,
+         thread, display->createContext(configuration, sharedGLContext, attributes, &context),
+         "eglCreateContext", display, EGL_NO_CONTEXT);
+ 
++    WSA_TRACE("  -> context ES " + std::to_string(context->getClientVersion().getMajor()) + "." +
++              std::to_string(context->getClientVersion().getMinor()));
+     thread->setSuccess();
+     return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(context->id().value));
+ }
+@@ -161,6 +166,32 @@ EGLImage CreateImage(Thread *thread,
+                      EGLClientBuffer buffer,
+                      const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreateImage target=" + wsa_trace::Hex(target) + " buffer=" + wsa_trace::Ptr(buffer) + wsa_trace::Attribs(attributes) +
++              (target == EGL_D3D11_TEXTURE_ANGLE ? wsa_trace::D3D11Texture(buffer) : std::string()));
++#if defined(ANGLE_ENABLE_DEBUG_TRACE)
++    if (target == EGL_D3D11_TEXTURE_ANGLE)
++    {
++        wsa_trace::HookKeyedMutex(buffer);
++        static bool versionLogged = false;
++        if (!versionLogged)
++        {
++            versionLogged = true;
++            if (HMODULE gfxstream = GetModuleHandleW(L"gfxstream_backend.dll"))
++            {
++                using GetGlesVersionFn = void (*)(int *, int *);
++                auto getVersion = reinterpret_cast<GetGlesVersionFn>(
++                    GetProcAddress(gfxstream, "?getGlesVersion@emugl@@YAXPEAH0@Z"));
++                int major = -1, minor = -1;
++                if (getVersion != nullptr)
++                {
++                    getVersion(&major, &minor);
++                }
++                WSA_TRACE("gfxstream GLES version after its setup " + std::to_string(major) + "." +
++                          std::to_string(minor));
++            }
++        }
++    }
++#endif
+     gl::Context *context = display->getContext(contextID);
+ 
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(), "eglCreateImage",
+@@ -185,6 +216,7 @@ EGLSurface CreatePbufferFromClientBuffer(Thread *thread,
+                                          Config *configuration,
+                                          const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreatePbufferFromClientBuffer buftype=" + wsa_trace::Hex(buftype) + " buffer=" + wsa_trace::Ptr(buffer) + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+                                           "eglCreatePbufferFromClientBuffer", display,
+                                           EGL_NO_SURFACE);
+@@ -202,6 +234,7 @@ EGLSurface CreatePbufferSurface(Thread *thread,
+                                 Config *configuration,
+                                 const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreatePbufferSurface" + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+                                           "eglCreatePbufferSurface", display, EGL_NO_SURFACE);
+     Surface *surface = nullptr;
+@@ -285,6 +318,7 @@ EGLSurface CreateWindowSurface(Thread *thread,
+                                EGLNativeWindowType win,
+                                const AttributeMap &attributes)
+ {
++    WSA_TRACE("eglCreateWindowSurface win=" + wsa_trace::Ptr(reinterpret_cast<const void *>(win)) + wsa_trace::Attribs(attributes));
+     ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(),
+                                           "eglCreateWindowSurface", display, EGL_NO_SURFACE);
+ 
+@@ -307,6 +341,8 @@ EGLBoolean DestroyContext(Thread *thread, Display *display, gl::ContextID contex
+ 
+     ANGLE_EGL_TRY_RETURN(thread, display->destroyContext(thread, context), "eglDestroyContext",
+                          GetContextIfValid(display, contextID), EGL_FALSE);
++    WSA_TRACE_LIFECYCLE("eglDestroyContext egl=", contextID.value,
++                        " display=", static_cast<const void *>(display));
+     thread->setSuccess();
+     return EGL_TRUE;
+ }
+@@ -451,6 +487,7 @@ EGLDisplay GetPlatformDisplay(Thread *thread,
+                               void *native_display,
+                               const AttributeMap &attribMap)
+ {
++    WSA_TRACE("eglGetPlatformDisplay platform=" + wsa_trace::Hex(platform) + " native=" + wsa_trace::Ptr(native_display) + wsa_trace::Attribs(attribMap));
+     switch (platform)
+     {
+         case EGL_PLATFORM_ANGLE_ANGLE:
+@@ -527,10 +564,14 @@ EGLBoolean MakeCurrent(Thread *thread,
+     // Only call makeCurrent if the context or surfaces have changed.
+     if (previousDraw != drawSurface || previousRead != readSurface || previousContext != context)
+     {
+-        ANGLE_EGL_TRY_RETURN(
+-            thread,
+-            display->makeCurrent(thread, previousContext, drawSurface, readSurface, context),
+-            "eglMakeCurrent", GetContextIfValid(display, contextID), EGL_FALSE);
++        auto error = display->makeCurrent(thread, previousContext, drawSurface, readSurface, context);
++        if (error.isError())
++        {
++            WSA_TRACE_LIFECYCLE("eglMakeCurrent failed egl=", contextID.value,
++                                " error=", error.getCode(), " message=", error.getMessage());
++            thread->setError(error, "eglMakeCurrent", GetContextIfValid(display, contextID));
++            return EGL_FALSE;
++        }
+     }
+ 
+     thread->setSuccess();
+@@ -563,6 +604,7 @@ EGLBoolean QueryContext(Thread *thread,
+ 
+ const char *QueryString(Thread *thread, Display *display, EGLint name)
+ {
++    WSA_TRACE("eglQueryString name=" + wsa_trace::Hex(name));
+     if (display)
+     {
+         ANGLE_EGL_TRY_PREPARE_FOR_CALL_RETURN(thread, display->prepareForCall(), "eglQueryString",
+@@ -688,6 +730,7 @@ EGLBoolean ReleaseThread(Thread *thread)
+                              previousDisplay, EGL_FALSE);
+     }
+ 
++    WSA_TRACE_LIFECYCLE("eglReleaseThread");
+     thread->setSuccess();
+     return EGL_TRUE;
+ }
+@@ -750,6 +793,7 @@ EGLBoolean Terminate(Thread *thread, Display *display)
+     ANGLE_EGL_TRY_RETURN(thread, display->terminate(thread, Display::TerminateReason::Api),
+                          "eglTerminate", display, EGL_FALSE);
+ 
++    WSA_TRACE_LIFECYCLE("eglTerminate display=", static_cast<const void *>(display));
+     thread->setSuccess();
+     return EGL_TRUE;
+ }
+diff --git a/src/libGLESv2/egl_stubs_getprocaddress_autogen.cpp b/src/libGLESv2/egl_stubs_getprocaddress_autogen.cpp
+index 249ad32..2dbfb10 100644
+--- a/src/libGLESv2/egl_stubs_getprocaddress_autogen.cpp
++++ b/src/libGLESv2/egl_stubs_getprocaddress_autogen.cpp
+@@ -11,6 +11,7 @@
+ //
+ 
+ #include "libANGLE/Thread.h"
++#include "libGLESv2/wsa_egl_trace.h"
+ #include "libGLESv2/entry_points_egl_autogen.h"
+ #include "libGLESv2/entry_points_egl_ext_autogen.h"
+ #include "libGLESv2/entry_points_gles_1_0_autogen.h"
+@@ -3473,6 +3474,7 @@ const ProcEntry g_procTable[] = {
+ 
+ __eglMustCastToProperFunctionPointerType GetProcAddress(Thread *thread, const char *procname)
+ {
++    WSA_TRACE(std::string("eglGetProcAddress ") + (procname ? procname : "(null)"));
+     if (procname == nullptr)
+     {
+         return nullptr;
+diff --git a/src/libGLESv2/entry_points_gles_2_0_autogen.cpp b/src/libGLESv2/entry_points_gles_2_0_autogen.cpp
+index 9f6eef5..8616b08 100644
+--- a/src/libGLESv2/entry_points_gles_2_0_autogen.cpp
++++ b/src/libGLESv2/entry_points_gles_2_0_autogen.cpp
+@@ -9,6 +9,7 @@
+ //   Defines the GLES 2.0 entry points.
+ 
+ #include "libGLESv2/entry_points_gles_2_0_autogen.h"
++#include "libGLESv2/wsa_egl_trace.h"
+ 
+ #include "common/entry_points_enum_autogen.h"
+ #include "common/gl_enum_utils.h"
+@@ -1944,6 +1945,7 @@ void GL_APIENTRY GL_EnableVertexAttribArray(GLuint index)
+ 
+ void GL_APIENTRY GL_Finish()
+ {
++    WSA_TRACE("  glFinish");
+     ASSERT(!egl::Display::GetCurrentThreadUnlockedTailCall()->any());
+     Context *context = GetValidGlobalContext();
+     ANGLE_UNSAFE_TODO(EVENT(context, GLFinish, "context = %d", CID(context)));
+@@ -1980,6 +1982,7 @@ void GL_APIENTRY GL_Finish()
+ 
+ void GL_APIENTRY GL_Flush()
+ {
++    WSA_TRACE("  glFlush");
+     ASSERT(!egl::Display::GetCurrentThreadUnlockedTailCall()->any());
+     Context *context = GetValidGlobalContext();
+     ANGLE_UNSAFE_TODO(EVENT(context, GLFlush, "context = %d", CID(context)));
+@@ -3213,6 +3216,11 @@ const GLubyte *GL_APIENTRY GL_GetString(GLenum name)
+         if (ANGLE_LIKELY(isCallValid))
+         {
+             returnValue = context->getString(name);
++            if (name == GL_VERSION || name == GL_SHADING_LANGUAGE_VERSION)
++            {
++                WSA_TRACE(std::string("  glGetString ") + (name == GL_VERSION ? "GL_VERSION = " : "GLSL = ") +
++                          (returnValue ? reinterpret_cast<const char *>(returnValue) : "(null)"));
++            }
+         }
+         else
+         {
+@@ -3225,6 +3233,13 @@ const GLubyte *GL_APIENTRY GL_GetString(GLenum name)
+         GenerateContextLostErrorOnCurrentGlobalContext(angle::EntryPoint::GLGetString);
+         returnValue = GetDefaultReturnValue<angle::EntryPoint::GLGetString, const GLubyte *>();
+     }
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
++    if (name == GL_VERSION || name == GL_EXTENSIONS)
++    {
++        WSA_TRACE_LIFECYCLE("glGetString name=", name, " egl=", CID(context),
++                            " result=", returnValue == nullptr ? "null" : "valid");
++    }
++#endif
+     ASSERT(!egl::Display::GetCurrentThreadUnlockedTailCall()->any());
+     return returnValue;
+ }
+diff --git a/src/libGLESv2/wsa_egl_trace.h b/src/libGLESv2/wsa_egl_trace.h
+index eeacdbd..62acaba 100644
+--- a/src/libGLESv2/wsa_egl_trace.h
++++ b/src/libGLESv2/wsa_egl_trace.h
+@@ -5,25 +5,17 @@
+ #ifndef LIBGLESV2_WSA_EGL_TRACE_H_
+ #define LIBGLESV2_WSA_EGL_TRACE_H_
+ 
+-#if defined(ANGLE_ENABLE_DEBUG_TRACE)
++#include "common/wsa_egl_trace_writer.h"
++
++#if defined(ANGLE_ENABLE_DEBUG_TRACE) && defined(ANGLE_PLATFORM_WINDOWS)
+ #    include <windows.h>
+ #    include <d3d11.h>
+-#    include <fstream>
+-#    include <mutex>
+ #    include <sstream>
+ #    include <string>
+ #    include "libANGLE/AttributeMap.h"
+ 
+ namespace wsa_trace
+ {
+-inline void Write(const std::string &line)
+-{
+-    static std::mutex lock;
+-    std::lock_guard<std::mutex> guard(lock);
+-    std::ofstream out("C:\\Users\\Public\\wsa-angle-egl.txt", std::ios::app);
+-    out << '[' << GetCurrentThreadId() << "] " << line << '\n';
+-}
+-
+ template <typename T>
+ inline std::string Hex(T value)
+ {
+@@ -126,8 +118,10 @@ inline std::string Attribs(const egl::AttributeMap &map)
+ }  // namespace wsa_trace
+ 
+ #    define WSA_TRACE(...) ::wsa_trace::Write(__VA_ARGS__)
++#    define WSA_TRACE_LIFECYCLE(...) ::wsa_trace::WriteLifecycle(__VA_ARGS__)
+ #else
+ #    define WSA_TRACE(...) ((void)0)
++#    define WSA_TRACE_LIFECYCLE(...) ((void)0)
+ #endif
+ 
+ #endif  // LIBGLESV2_WSA_EGL_TRACE_H_

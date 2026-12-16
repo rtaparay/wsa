@@ -1,0 +1,64 @@
+diff --git a/runtime/jni/jni_internal.cc b/runtime/jni/jni_internal.cc
+index f1ea88d..9689690 100644
+--- a/runtime/jni/jni_internal.cc
++++ b/runtime/jni/jni_internal.cc
+@@ -18,7 +18,10 @@
+ 
+ #include <log/log.h>
+ 
++#include <cinttypes>
+ #include <cstdarg>
++#include <cstdio>
++#include <cstdlib>
+ #include <memory>
+ #include <utility>
+ 
+@@ -2701,7 +2704,13 @@ class JNI {
+         // TODO: make this a hard register error in the future.
+       }
+ 
+-      if (is_class_loader_namespace_natively_bridged) {
++      // A class loader without a native library namespace (an InMemoryDexClassLoader that a
++      // library creates for its own Java classes, such as Android's frame pacing library
++      // Swappy in games) is not known as natively bridged, yet translated code may register
++      // its methods. Guest code is mapped without execute permission for the host: calling
++      // such a pointer directly would crash, so it gets the native bridge trampoline too.
++      if (is_class_loader_namespace_natively_bridged ||
++          (android::NativeBridgeInitialized() && !IsHostExecutable(fnPtr))) {
+         fnPtr = GenerateNativeBridgeTrampoline(fnPtr, m);
+       }
+       const void* final_function_ptr = class_linker->RegisterNative(soa.Self(), m, fnPtr);
+@@ -2937,6 +2946,33 @@ class JNI {
+ #endif
+   }
+ 
++  // Whether `address` lies in a mapping the host may execute. Code of a translated library is
++  // mapped without execute permission for the host. An address outside every mapping counts
++  // as executable, so that a pointer of unknown origin is registered as it is.
++  static bool IsHostExecutable(const void* address) {
++    FILE* maps = fopen("/proc/self/maps", "re");
++    if (maps == nullptr) {
++      return true;
++    }
++    const uintptr_t target = reinterpret_cast<uintptr_t>(address);
++    bool executable = true;
++    char* line = nullptr;
++    size_t capacity = 0;
++    while (getline(&line, &capacity, maps) != -1) {
++      uintptr_t start = 0;
++      uintptr_t end = 0;
++      char perms[5] = {};
++      if (sscanf(line, "%" SCNxPTR "-%" SCNxPTR " %4s", &start, &end, perms) == 3 &&
++          target >= start && target < end) {
++        executable = perms[2] == 'x';
++        break;
++      }
++    }
++    free(line);
++    fclose(maps);
++    return executable;
++  }
++
+   static const void* GenerateNativeBridgeTrampoline(const void* fn_ptr, ArtMethod* method)
+       REQUIRES_SHARED(Locks::mutator_lock_) {
+ #if defined(ART_TARGET_ANDROID)

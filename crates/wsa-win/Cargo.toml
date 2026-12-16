@@ -1,0 +1,58 @@
+[package]
+name = "wsa-win"
+description = "Safe wrappers over Win32, COM and WinRT used by WSA-Rust (the only crate family with unsafe)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Test builds (build.ps1 -TestPublisher) also take the project's own test certificate for the publisher's
+# (src/signature.rs, certs/). Never in a build for other people.
+test-publisher = []
+
+[target.'cfg(windows)'.dependencies]
+# The string table: error_text formats with IDS_ERROR_FORMAT / IDS_UNKNOWN_ERROR like Text::Format.
+wsa-lang = { path = "../wsa-lang" }
+# Plain Win32: registry, errors, tokens, BCrypt, WinTrust, catalogs, files.
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
+  "Win32_System_ApplicationInstallationAndServicing",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# COM interfaces: WMI and the shell (OpenInBrowser).
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Rpc",
+  "Win32_System_Variant",
+  "Win32_System_Wmi",
+  "Win32_UI_Shell",
+] }
+windows-core = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The pure-Rust SHA-256 of wsa-unpack, to check that BCrypt agrees with it.
+sha2 = "0.11.3"
+
+[lints]
+workspace = true

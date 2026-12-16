@@ -1,0 +1,37 @@
+regex: read pattern and subject bytes as unsigned characters.
+
+bionic builds the NetBSD regex without NLS, so regcomp's wgetnext() and regexec's xmbrtowc() take
+a character straight from a `char`. On x86_64 `char` is signed: every byte from 0x80 up (UTF-8
+text such as "ą", "ł", "™") became a negative character, and CHadd()/CHIN() indexed their 32-byte
+bitmap with it - an out-of-bounds write when the pattern holds such a byte inside a set or under
+REG_ICASE, an out-of-bounds read when the subject holds one. With a UTF-8 locale (toybox sets one)
+`grep "[ąę]"`, `grep -i -E "marek|plain"` on Polish text or `getprop | grep -i -E "a|b"` (the
+device name carries "™") ended in SIGSEGV, and a plain `grep ą` matched nothing. On arm64 `char`
+is unsigned, so this is exactly what phones do; x86_64 now behaves the same.
+
+diff --git a/libc/upstream-netbsd/lib/libc/regex/regcomp.c b/libc/upstream-netbsd/lib/libc/regex/regcomp.c
+index 86321c1..1427008 100644
+--- a/libc/upstream-netbsd/lib/libc/regex/regcomp.c
++++ b/libc/upstream-netbsd/lib/libc/regex/regcomp.c
+@@ -1664,7 +1664,7 @@ wgetnext(struct parse *p)
+ 	p->next += n;
+ 	return wc;
+ #else
+-	return *p->next++;
++	return (unsigned char)*p->next++;
+ #endif
+ }
+ 
+diff --git a/libc/upstream-netbsd/lib/libc/regex/regexec.c b/libc/upstream-netbsd/lib/libc/regex/regexec.c
+index 213a90b..4ab5822 100644
+--- a/libc/upstream-netbsd/lib/libc/regex/regexec.c
++++ b/libc/upstream-netbsd/lib/libc/regex/regexec.c
+@@ -95,7 +95,7 @@ xmbrtowc(wint_t *wi, const char *s, size_t n, mbstate_t *mbs, wint_t dummy)
+                 return (nr);
+ #else
+ 	if (wi)
+-		*wi = *s;
++		*wi = (unsigned char)*s;
+ 	return 1;
+ #endif
+ }

@@ -1,0 +1,9 @@
+  [ok] fstab SCSI addresses resolved
+  [ok] WsaSystemService started
+  [ok] IWsaSystemServer registered
+  [--] WsaLaunchParamsModifier active
+  [--] WSA display area policy
+  [ok] WSA SystemUI initializer
+  [ok] Notification redirection ready
+  [--] WsaStatusBar registered
+  FATAL EXCEPTION: 2   avc denied: 2   SELinux: Enforcing

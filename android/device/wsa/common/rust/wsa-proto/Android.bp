@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// The wire formats of the vsock bridges, the same crate the Windows app uses. Its sources are not
+// here: scripts/android/build.sh copies them from crates/wsa-proto into src/ (scripts/android/sync-crates.sh).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+rust_library_rlib {
+    name: "libwsa_proto",
+    crate_name: "wsa_proto",
+    srcs: ["src/lib.rs"],
+    edition: "2021",
+    host_supported: true,
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: true,
+        default: false,
+    }),
+}

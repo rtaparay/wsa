@@ -1,0 +1,18 @@
+diff --git a/debuggerd/tombstoned/tombstoned.cpp b/debuggerd/tombstoned/tombstoned.cpp
+index 12a88e1..88f2124 100644
+--- a/debuggerd/tombstoned/tombstoned.cpp
++++ b/debuggerd/tombstoned/tombstoned.cpp
+@@ -150,8 +150,11 @@ class CrashQueue {
+ 
+     std::optional<std::string> path;
+     result.fd.reset(openat(dir_fd_, ".", O_WRONLY | O_APPEND | O_TMPFILE | O_CLOEXEC, 0660));
+-    if (result.fd == -1 && (errno == EOPNOTSUPP || errno == EISDIR || errno == EINVAL)) {
+-      // The filesystem has no O_TMPFILE: write to a named file and rename it when done.
++    if (result.fd == -1) {
++      // The filesystem has no O_TMPFILE: write to a named file and rename it when done. Which
++      // error says so depends on the filesystem: EOPNOTSUPP, EISDIR or EINVAL on Linux ones,
++      // EIO on the virtiofs shares of Windows Subsystem for Android (/data/tombstones,
++      // /data/anr). Any failure gets the named file; only when that fails too is it fatal.
+       static size_t counter = 0;
+       result.temporary_name = StringPrintf(".temporary%zu", counter++);
+       result.fd.reset(openat(dir_fd_, result.temporary_name.c_str(),

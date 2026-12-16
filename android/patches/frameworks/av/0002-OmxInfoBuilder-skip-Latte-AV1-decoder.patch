@@ -1,0 +1,20 @@
+diff --git a/media/libstagefright/OmxInfoBuilder.cpp b/media/libstagefright/OmxInfoBuilder.cpp
+index 2461487..b4e7c10 100644
+--- a/media/libstagefright/OmxInfoBuilder.cpp
++++ b/media/libstagefright/OmxInfoBuilder.cpp
+@@ -160,6 +160,15 @@ status_t OmxInfoBuilder::buildMediaCodecList(MediaCodecListWriter* writer) {
+         for (const IOmxStore::NodeInfo &node : role.nodes) {
+             const hidl_string& nodeName = node.name;
+ 
++            // WSA-Rust: Microsoft's host AV1 decoder (WSACodecs + av1decodermft_store)
++            // leaks sample queues and dav1d worker threads in WsaClient.exe until
++            // decodeFrame fails with E_OUTOFMEMORY (#101). Fall through to Android 15's
++            // built-in c2.android.av1-dav1d.decoder instead.
++            if (!isEncoder && typeName == "video/av01"
++                    && nodeName == "OMX.android.latte.av1.decoder") {
++                continue;
++            }
++
+             // currently image and video encoders use surface input
+             if (!mAllowSurfaceEncoders && isVideoOrImage && isEncoder) {
+                 ALOGD("disabling %s for media type %s because we are not using OMX input surface",

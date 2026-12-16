@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Only for checks and tests on a workstation (../../../common/rust/README.md): AOSP builds the
+# daemon with Soong (../Android.bp), without Cargo.
+[package]
+name = "wsa-touch"
+description = "The keymapper's touchscreen"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+publish = false
+
+# Not part of the repository's root workspace.
+[workspace]
+
+[dependencies]
+wsa-proto = { path = "../../../../../../crates/wsa-proto" }
+wsa-guest = { path = "../../../common/rust/wsa-guest" }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+log = { version = "=0.4.22", features = ["std"] }
+
+# Close to what Soong does, for the size of the binary.
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

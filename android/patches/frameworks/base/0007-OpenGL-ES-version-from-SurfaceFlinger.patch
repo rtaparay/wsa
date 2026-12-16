@@ -1,0 +1,32 @@
+diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
+index aadf11227..1864474fb 100644
+--- a/services/core/java/com/android/server/pm/PackageManagerService.java
++++ b/services/core/java/com/android/server/pm/PackageManagerService.java
+@@ -5402,8 +5402,10 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+             res = new ArrayList<>(mAvailableFeatures.size() + 1);
+             res.addAll(mAvailableFeatures.values());
+             final FeatureInfo fi = new FeatureInfo();
+-            fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
+-                    FeatureInfo.GL_ES_VERSION_UNDEFINED);
++            // WSA-Rust: the version the host really offers, published by SurfaceFlinger.
++            fi.reqGlEsVersion = SystemProperties.getInt("sys.wsa.opengles.version",
++                    SystemProperties.getInt("ro.opengles.version",
++                            FeatureInfo.GL_ES_VERSION_UNDEFINED));
+             res.add(fi);
+ 
+             return new ParceledListSlice<>(res);
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index afa7ea136..48e37cd33 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -1170,7 +1170,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                     && globalConfig.keyboard != Configuration.KEYBOARD_NOKEYS) {
+                 config.reqInputFeatures |= ConfigurationInfo.INPUT_FEATURE_HARD_KEYBOARD;
+             }
+-            config.reqGlEsVersion = GL_ES_VERSION;
++            // WSA-Rust: the version the host really offers, published by SurfaceFlinger.
++            config.reqGlEsVersion = SystemProperties.getInt("sys.wsa.opengles.version",
++                    GL_ES_VERSION);
+         }
+         return config;
+     }

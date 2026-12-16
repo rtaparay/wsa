@@ -1,0 +1,145 @@
+From 0b76a35ca87216275596c458344fc4d43192f719 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marek=20Weso=C5=82owski?=
+ <61203372+wesmar@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 14:53:40 +0100
+Subject: [PATCH 2/3] kernel_umount: keep WSA's host mounts
+
+WSA shares Windows folders with Android through virtiofs and 9p:
+/data/media/0/Windows, /data/media/0/PC/*, /data/anr, /data/tombstones,
+/mnt/shared_mem, /mnt/shared_tmp and their views under
+/mnt/pass_through. WSA-Rust can also mount SMB shares. try_umount must
+not detach them in an app's mount namespace: the app would lose its
+Windows files, and the system its crash dumps.
+
+Skip a mount when its filesystem is one of those, or when its path is
+one of the share paths or a parent of one, since a lazy unmount of a
+parent takes its submounts with it. A path that cannot be resolved is
+kept as well.
+---
+ kernel/feature/kernel_umount.c   | 29 ++++++++++++++++++
+ kernel/feature/wsa_mount_guard.h | 52 ++++++++++++++++++++++++++++++++
+ 2 files changed, 81 insertions(+)
+ create mode 100644 kernel/feature/wsa_mount_guard.h
+
+diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
+index 69341419..91b5fd3a 100644
+--- a/kernel/feature/kernel_umount.c
++++ b/kernel/feature/kernel_umount.c
+@@ -3,6 +3,8 @@
+ #include <linux/task_work.h>
+ #include <linux/cred.h>
+ #include <linux/fs.h>
++#include <linux/err.h>
++#include <linux/limits.h>
+ #include <linux/mount.h>
+ #include <linux/namei.h>
+ #include <linux/nsproxy.h>
+@@ -11,6 +13,7 @@
+ #include <linux/types.h>
+ 
+ #include "feature/kernel_umount.h"
++#include "feature/wsa_mount_guard.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "policy/allowlist.h"
+ #include "selinux/selinux.h"
+@@ -51,6 +54,27 @@ static void ksu_umount_mnt(const char *mnt, struct path *path, int flags)
+ 	}
+ }
+ 
++static bool wsa_skip_host_umount(const struct path *path)
++{
++	char *buffer, *resolved;
++	bool skip;
++
++	/* This also covers bind mounts and namespaces with different share paths. */
++	if (wsa_host_filesystem(path->mnt->mnt_sb->s_type->name))
++		return true;
++
++	buffer = kmalloc(PATH_MAX, GFP_KERNEL);
++	if (!buffer)
++		return true;
++
++	resolved = d_path(path, buffer, PATH_MAX);
++	/* If the path cannot be identified, do not detach it. */
++	skip = IS_ERR(resolved) || resolved[0] != '/' ||
++	       strstr(resolved, " (deleted)") || wsa_host_mount_path(resolved);
++	kfree(buffer);
++	return skip;
++}
++
+ static void try_umount(const char *mnt, int flags)
+ {
+ 	struct path path;
+@@ -65,6 +89,11 @@ static void try_umount(const char *mnt, int flags)
+ 		return;
+ 	}
+ 
++	if (wsa_skip_host_umount(&path)) {
++		path_put(&path);
++		return;
++	}
++
+ 	ksu_umount_mnt(mnt, &path, flags);
+ }
+ 
+diff --git a/kernel/feature/wsa_mount_guard.h b/kernel/feature/wsa_mount_guard.h
+new file mode 100644
+index 00000000..8d9734f3
+--- /dev/null
++++ b/kernel/feature/wsa_mount_guard.h
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * WSA-Next © 2026 Marek Wesołowski - wesmar
++ * The mounts through which Windows shares folders with Android in WSA: try_umount keeps them.
++ */
++#ifndef KSU_WSA_MOUNT_GUARD_H
++#define KSU_WSA_MOUNT_GUARD_H
++
++#ifdef __KERNEL__
++#include <linux/string.h>
++#else
++#include <stdbool.h>
++#include <string.h>
++#endif
++
++/* WSA's own shares (virtiofs, 9p) and the SMB shares WSA-Rust can mount. */
++static inline bool wsa_host_filesystem(const char *type)
++{
++	return !strcmp(type, "virtiofs") || !strcmp(type, "9p") ||
++	       !strcmp(type, "cifs") || !strcmp(type, "smb3");
++}
++
++/* Both arguments are absolute, canonical paths without a trailing slash. */
++static inline bool wsa_path_contains(const char *parent, const char *path)
++{
++	size_t len = strlen(parent);
++
++	if (len == 1 && parent[0] == '/')
++		return path[0] == '/';
++	return !strncmp(parent, path, len) && (path[len] == '\0' || path[len] == '/');
++}
++
++static inline bool wsa_host_mount_path(const char *path)
++{
++	static const char * const shares[] = {
++		"/data/anr", "/data/tombstones", "/mnt/shared_mem", "/mnt/shared_tmp",
++		"/data/media/0/Windows", "/data/media/0/Documents", "/data/media/0/PC",
++		"/mnt/pass_through/0/emulated/0/Windows", "/mnt/pass_through/0/emulated/0/Documents",
++		"/mnt/pass_through/0/emulated/0/PC",
++		"/storage/emulated/0/Windows", "/storage/emulated/0/Documents", "/storage/emulated/0/PC",
++		"/sdcard/Windows", "/sdcard/Documents", "/sdcard/PC",
++	};
++
++	/* A share itself, a folder inside one, or a parent: detaching a parent detaches its shares. */
++	for (size_t i = 0; i < sizeof(shares) / sizeof(*shares); ++i) {
++		if (wsa_path_contains(shares[i], path) || wsa_path_contains(path, shares[i]))
++			return true;
++	}
++	return false;
++}
++
++#endif
+-- 
+2.53.0
+

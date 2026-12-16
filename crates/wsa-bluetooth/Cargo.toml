@@ -1,0 +1,53 @@
+[package]
+name = "wsa-bluetooth"
+description = "The PC's Bluetooth adapter for Android: WinRT backends of wsa-bt-stack and the HCI bridge (WSBT)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# The emulated controller and the protocol cores of the links (sans-IO); this crate is their platform.
+wsa-bt-stack = { path = "../wsa-bt-stack" }
+# The WSBT vsock port.
+wsa-proto = { path = "../wsa-proto" }
+# Connecting to Android's HAL whenever WSA runs (Serve), the cancellation type, HCS diagnostics.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# Elevation, the official-build check, COM apartments.
+wsa-win = { path = "../wsa-win" }
+# The product name, the log folder (%LOCALAPPDATA%\WSA-Rust), the app's log and host-changed hooks.
+wsa-core = { path = "../wsa-core" }
+# The Duplex stream a session runs on (a Hyper-V socket; TCP loopback in the tests).
+wsa-bridges = { path = "../wsa-bridges" }
+# WinRT: advertisement watcher, LE devices and GATT, classic devices, RFCOMM services and their
+# sockets, device watchers and Windows pairing.
+windows = { workspace = true, features = [
+  "Devices_Bluetooth",
+  "Devices_Bluetooth_Advertisement",
+  "Devices_Bluetooth_GenericAttributeProfile",
+  "Devices_Bluetooth_Rfcomm",
+  "Devices_Enumeration",
+  "Foundation",
+  "Foundation_Collections",
+  "Networking",
+  "Networking_Sockets",
+  "Storage_Streams",
+] }
+windows-core = { workspace = true }
+# Plain Win32: the connected event, local time of the log, the random source, Ctrl+C.
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_Console",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

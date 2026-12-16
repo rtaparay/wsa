@@ -1,0 +1,121 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Root for apps, every request confirmed on Windows with Windows Hello (the elevation bridge of
+// WSA-Rust.exe, vsock port "WSEV"). Instead of Magisk-style root: the images stay as built and
+// signed, SELinux stays enforcing, nothing has to be hidden from apps, and nothing is rooted
+// until the user turns it on in WSA-Rust.
+//
+//   0                  what apps run - root is uid 0 ("0", "0 -c 'command'", "0 program args")
+//   wsa-elevated       the daemon that asks Windows (init service, socket /dev/socket/wsa_elevate)
+//   wsa-elevate-exec   started by the daemon only; its executable enters the elevated domain
+//
+// Installed on userdebug builds (PRODUCT_PACKAGES_DEBUG): the elevated domain exists only there.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_defaults {
+    name: "wsa_elevate_defaults",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust ones below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    system_ext_specific: true,
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+cc_binary {
+    name: "wsa-elevated",
+    defaults: ["wsa_elevate_defaults"],
+    init_rc: ["wsa-elevated.rc"],
+    srcs: ["elevated.cpp"],
+    shared_libs: [
+        "libcutils",
+        "liblog",
+    ],
+}
+
+cc_binary {
+    name: "wsa-zero",
+    stem: "0",
+    defaults: ["wsa_elevate_defaults"],
+    srcs: ["zero.cpp"],
+    // 0 replaces AOSP's debug su (/system/xbin/su, usable by adb shell only): no su binary in the
+    // image, nothing for root checks to find. "adb root" does not need it.
+    overrides: ["su"],
+}
+
+cc_binary {
+    name: "wsa-elevate-exec",
+    defaults: ["wsa_elevate_defaults"],
+    srcs: ["exec.cpp"],
+    shared_libs: [
+        "libbase",    // WaitForProperty: an installation waits for the end of the boot
+        "libbinder",  // the lock: waits for Microsoft's SystemApp after the user's unlock
+        "libsqlite",  // Google's answer at a check-in, in Play services' gservices.db
+        "libutils",
+    ],
+}
+
+// The same programs in Rust (device/wsa/common/rust/README.md), on userdebug builds only too.
+
+// What the three share. Neither binder nor SQLite: "0" runs in the apps' own processes and the
+// daemon in its narrow domain, so only wsa-elevate-exec links them.
+rust_library_rlib {
+    name: "libwsa_elevate",
+    crate_name: "wsa_elevate",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+    system_ext_specific: true,
+    srcs: ["rust/src/lib.rs"],
+    rustlibs: ["liblibc"],
+}
+
+rust_test_host {
+    name: "libwsa_elevate_test",
+    crate_name: "wsa_elevate_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/lib.rs"],
+    rustlibs: ["liblibc"],
+}
+
+rust_binary {
+    name: "wsa-elevated_rust",
+    stem: "wsa-elevated",
+    crate_name: "wsa_elevated",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/bin/elevated.rs"],
+    init_rc: ["wsa-elevated.rc"],
+    rustlibs: ["libwsa_elevate"],
+}
+
+// rust_binary has no "overrides": wsa_common.mk takes AOSP's su out of the image instead.
+rust_binary {
+    name: "wsa-zero_rust",
+    stem: "0",
+    crate_name: "wsa_zero",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/bin/zero.rs"],
+    rustlibs: [
+        "liblibc",
+        "libwsa_elevate",
+    ],
+}
+
+rust_binary {
+    name: "wsa-elevate-exec_rust",
+    stem: "wsa-elevate-exec",
+    crate_name: "wsa_elevate_exec",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/bin/exec/main.rs"],
+    features: ["platform"],
+    rustlibs: [
+        "libbinder_rs",  // the lock: waits for Microsoft's SystemApp after the user's unlock
+        "librusqlite",   // Google's answer at a check-in, in Play services' gservices.db
+        "libwsa_elevate",
+    ],
+}

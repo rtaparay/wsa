@@ -1,0 +1,47 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Android's storage as a drive in Windows: wsa-smbd configures the kernel's SMB server (ksmbd) for
+// one share and relays WSA-Rust's connections from Windows over vsock (port "WSSM", protocol.h).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "wsa-smbd",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    system_ext_specific: true,
+    init_rc: ["wsa-smbd.rc"],
+    srcs: ["smbd.cpp"],
+    shared_libs: [
+        "libcutils",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+// The same daemon in Rust (device/wsa/common/rust/README.md).
+rust_binary {
+    name: "wsa-smbd_rust",
+    stem: "wsa-smbd",
+    crate_name: "wsa_smbd",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["wsa-smbd.rc"],
+    rustlibs: ["liblibc"],
+}
+
+rust_test_host {
+    name: "wsa-smbd_rust_test",
+    crate_name: "wsa_smbd_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+    rustlibs: ["liblibc"],
+}

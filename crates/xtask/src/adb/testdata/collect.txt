@@ -1,0 +1,172 @@
+# Answers of a fake adb: ">>> arguments", then what it prints. Made up, in the layout of Android 15.
+>>> shell getprop sys.boot_completed
+1
+>>> root
+restarting adbd as root
+>>> wait-for-device
+>>> shell settings get system system_locales
+en-US,es-PE,pl-PL
+>>> shell dumpsys package packages
+Packages:
+  Package [com.google.android.trichromelibrary_677826033] (1a2b3c4):
+    appId=10101
+    codePath=/product/app/TrichromeLibrary
+    versionCode=677826033 minSdk=29 targetSdk=35
+    versionName=131.0.6778.260
+    flags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [com.google.android.gms] (d0d0d0d):
+    appId=10102
+    pkg=Package{5 com.google.android.gms}
+    codePath=/data/app/~~Wk1_a-==/com.google.android.gms-Zz9==
+    resourcePath=/data/app/~~Wk1_a-==/com.google.android.gms-Zz9==
+    versionCode=254130038 minSdk=35 targetSdk=36
+    versionName=25.41.30 (260400-820000000)
+    flags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ]
+    privateFlags=[ PRIVILEGED ]
+    requested permissions:
+      android.permission.FAKE_A
+    User 0: ceDataInode=1 installed=true
+  Package [com.whatsapp] (2222222):
+    codePath=/data/app/~~q==/com.whatsapp-w==
+    versionCode=1 minSdk=21 targetSdk=35
+    versionName=2.25
+    flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [com.google.android.trichromelibrary_710000033] (3333333):
+    codePath=/data/app/~~t==/com.google.android.trichromelibrary_710000033-t==
+    versionCode=710000033 minSdk=29 targetSdk=36
+    versionName=141.0.7100.33
+    flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [com.example.library_5] (3333334):
+    codePath=/data/app/~~l==/com.example.library_5-t==
+    versionCode=5 minSdk=29 targetSdk=36
+    flags=[ HAS_CODE ]
+  Package [com.android.vending] (4444444):
+    codePath=/data/app/~~v==/com.android.vending-v==
+    versionCode=84800000 minSdk=31 targetSdk=35
+    versionName=48.0.00-29 [0] [PR] 800000000
+    flags=[ SYSTEM HAS_CODE UPDATED_SYSTEM_APP ]
+  Package [com.android.chrome] (5555555):
+    codePath=/data/app/~~c==/com.android.chrome-c==
+    versionCode=710000033 minSdk=29 targetSdk=36
+    versionName=141.0.7100.33
+    flags=[ SYSTEM HAS_CODE UPDATED_SYSTEM_APP ]
+
+Hidden system packages:
+  Package [com.google.android.gms] (6666666):
+    codePath=/product/priv-app/GmsCore
+    versionCode=244735035 minSdk=34 targetSdk=34
+    versionName=24.47.35 (190400-700000000)
+    flags=[ SYSTEM HAS_CODE ]
+  Package [com.android.vending] (7777777):
+    codePath=/product/priv-app/Phonesky
+    versionCode=84370000 minSdk=31 targetSdk=34
+    versionName=43.7.00
+    flags=[ SYSTEM HAS_CODE ]
+  Package [com.android.chrome] (8888888):
+    codePath=/product/app/Chrome
+    versionCode=677826033 minSdk=29 targetSdk=35
+    versionName=131.0.6778.260
+    flags=[ SYSTEM HAS_CODE ]
+>>> shell pm list permissions -f
+All Permissions:
+
++ permission:android.permission.FAKE_A
+  package:android
+  label:null
+  description:null
+  protectionLevel:signature|privileged
++ permission:android.permission.FAKE.B
+  package:android
+  label:null
+  description:null
+  protectionLevel:signature|privileged|role
++ permission:android.permission.LISTED
+  package:android
+  label:null
+  description:null
+  protectionLevel:signature|privileged
++ permission:android.permission.DENIED
+  package:android
+  label:null
+  description:null
+  protectionLevel:signature|privileged
++ permission:android.permission.INTERNET
+  package:android
+  label:have full network access
+  description:null
+  protectionLevel:normal|instant
++ permission:com.google.android.gms.permission.OWN
+  package:com.google.android.gms
+  label:null
+  description:null
+  protectionLevel:signature|privileged
+>>> shell ls /product/etc/permissions/*.xml 2>/dev/null
+/product/etc/permissions/com.google.android.dialer.support.xml
+/product/etc/permissions/privapp-permissions-google.xml
+>>> shell cat '/product/etc/permissions/com.google.android.dialer.support.xml'
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <library name="com.google.android.dialer.support"
+            file="/product/framework/com.google.android.dialer.support.jar" />
+</permissions>
+>>> shell cat '/product/etc/permissions/privapp-permissions-google.xml'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Google apps' <privapp-permissions> -->
+<permissions>
+    <privapp-permissions package="com.google.android.gms">
+        <!-- allowed -->
+        <permission name="android.permission.LISTED"/>
+        <deny-permission name="android.permission.DENIED"/>
+    </privapp-permissions>
+    <privapp-permissions package="com.android.vending">
+        <permission name="android.permission.FAKE_A"/>
+    </privapp-permissions>
+</permissions>
+>>> shell dumpsys package com.google.android.gms
+Packages:
+  Package [com.google.android.gms] (d0d0d0d):
+    codePath=/data/app/~~Wk1_a-==/com.google.android.gms-Zz9==
+    requested permissions:
+      android.permission.INTERNET
+      android.permission.FAKE.B
+      android.permission.FAKE_A: restricted=true
+      android.permission.FAKE.B
+      android.permission.LISTED
+      android.permission.DENIED
+      com.google.android.gms.permission.OWN
+    install permissions:
+      android.permission.INTERNET: granted=true
+
+Hidden system packages:
+  Package [com.google.android.gms] (6666666):
+    requested permissions:
+      android.permission.OLD
+>>> shell dumpsys package com.android.vending
+Packages:
+  Package [com.android.vending] (4444444):
+    requested permissions:
+      android.permission.FAKE_A
+    User 0: installed=true
+>>> shell cd '/data/app/~~Wk1_a-==/com.google.android.gms-Zz9==' && ls -1 *.apk
+base.apk
+split_config.es.apk
+split_config.x86_64.apk
+>>> shell cd '/data/app/~~Wk1_a-==/com.google.android.gms-Zz9==' && if [ -d lib ]; then find lib -type f -name '*.so'; fi
+lib/x86_64/libgms.so
+lib/x86/libgms.so
+>>> shell cd '/data/app/~~t==/com.google.android.trichromelibrary_710000033-t==' && ls -1 *.apk
+base.apk
+>>> shell cd '/data/app/~~t==/com.google.android.trichromelibrary_710000033-t==' && if [ -d lib ]; then find lib -type f -name '*.so'; fi
+>>> shell cd '/data/app/~~v==/com.android.vending-v==' && ls -1 *.apk
+base.apk
+split_config.pl.apk
+>>> shell cd '/data/app/~~v==/com.android.vending-v==' && if [ -d lib ]; then find lib -type f -name '*.so'; fi
+>>> shell cd '/data/app/~~c==/com.android.chrome-c==' && ls -1 *.apk
+base.apk
+>>> shell cd '/data/app/~~c==/com.android.chrome-c==' && if [ -d lib ]; then find lib -type f -name '*.so'; fi
+>>> shell getprop ro.build.fingerprint
+WSA/wsa_x86_64/wsa:15/AP4A/20261212.3:userdebug/test-keys
+>>> shell getprop ro.product.cpu.abilist
+x86_64,x86,arm64-v8a,armeabi-v7a
+>>> shell getprop ro.sf.lcd_density
+240

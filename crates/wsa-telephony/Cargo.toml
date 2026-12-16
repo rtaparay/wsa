@@ -1,0 +1,50 @@
+[package]
+name = "wsa-telephony"
+description = "The PC's mobile broadband modem for Android: mbnapi, SMS, the RIL bridge (WSRL) and the MMS relay (WSMM)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# The AT modem, the SIM and the RIL session framing (sans-IO); this crate brings the real modem.
+wsa-at = { path = "../wsa-at" }
+# WSRL / WSMM ports and the MMS request and answer lines.
+wsa-proto = { path = "../wsa-proto" }
+# Guest::Serve, Hyper-V sockets, StopToken.
+wsa-hyperv = { path = "../wsa-hyperv" }
+# COM apartments.
+wsa-win = { path = "../wsa-win" }
+# The product's name (the SMS router registration is named after it) and the app's log.
+wsa-core = { path = "../wsa-core" }
+# The Duplex stream the sessions run on (Hyper-V socket, or TCP loopback in tests).
+wsa-bridges = { path = "../wsa-bridges" }
+# mbnapi (plain COM), the SMS router (Windows.Devices.Sms) and the APN connection
+# (Windows.Networking.Connectivity).
+windows = { workspace = true, features = [
+  "Devices_Sms",
+  "Foundation",
+  "Networking_Connectivity",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_NetworkManagement_MobileBroadband",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+] }
+windows-core = { workspace = true }
+# The APN's interface, its address, its name servers and a socket pinned to it.
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_Dns",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+] }
+
+[lints]
+workspace = true

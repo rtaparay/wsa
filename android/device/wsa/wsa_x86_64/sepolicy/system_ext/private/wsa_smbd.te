@@ -1,0 +1,27 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+#
+# Android's storage as a drive in Windows (device/wsa/wsa_x86_64/smb): wsa-smbd answers the kernel's
+# SMB server (ksmbd) over generic netlink and relays WSA-Rust's connections from the Windows host
+# (vsock port "WSSM", the Windows host only) to it on 127.0.0.1:445. The files themselves are
+# touched by ksmbd's kernel threads, which AOSP's kernel.te already lets reach /data/media.
+type wsa_smbd, domain, coredomain;
+type wsa_smbd_exec, system_file_type, exec_type, file_type;
+type wsa_smbd_socket, file_type, coredomain_socket;
+init_daemon_domain(wsa_smbd)
+
+allow wsa_smbd self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };
+allow wsa_smbd self:unix_stream_socket { accept listen read write getattr getopt shutdown };
+allow wsa_smbd self:netlink_generic_socket { create bind read write getattr setopt getopt };
+allow wsa_smbd self:global_capability_class_set net_admin;
+net_domain(wsa_smbd)  # the TCP connection to the server on lo
+
+# Files written over SMB bypass MediaProvider's FUSE, so wsa-smbd watches /data/media/0 with
+# inotify while the drive is on and sends changed paths to StorageManagerService to scan.
+allow wsa_smbd media_userdir_file:dir search;
+allow wsa_smbd media_rw_data_file:dir { open read getattr search watch };
+allow wsa_smbd media_rw_data_file:file getattr;
+unix_socket_connect(system_server, wsa_smbd, wsa_smbd)
+
+# The server's kernel thread binds port 445 (below 1024, so no Android app can take it first while
+# the drive is off: the server starts only when Windows turns it on).
+allow kernel self:global_capability_class_set net_bind_service;

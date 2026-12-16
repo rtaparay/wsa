@@ -1,0 +1,82 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// Houdini (ARM -> x86 translation) ships entirely in the WSA vendor partition:
+// /vendor/lib*/libhoudini.so, /vendor/bin/houdini*, /vendor/lib*/arm* and the binfmt_misc
+// registration in vendor init. The system image only provides the paths that native
+// bridge (ro.dalvik.vm.native.bridge=libhoudini.so) and the vendor init expect on /system.
+
+install_symlink {
+    name: "wsa_libhoudini_symlink",
+    installed_location: "lib/libhoudini.so",
+    symlink_target: "/vendor/lib/libhoudini.so",
+}
+
+install_symlink {
+    name: "wsa_libhoudini64_symlink",
+    installed_location: "lib64/libhoudini.so",
+    symlink_target: "/vendor/lib64/libhoudini.so",
+}
+
+// Bind-mount targets for /vendor/bin/houdini{,64} (see vendor init.windows_x86_64.rc).
+sh_binary {
+    name: "wsa_houdini_mountpoint",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust ones below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    src: "houdini-mountpoint.sh",
+    filename: "houdini",
+}
+
+sh_binary {
+    name: "wsa_houdini64_mountpoint",
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    src: "houdini-mountpoint.sh",
+    filename: "houdini64",
+}
+
+// The same in Rust (device/wsa/common/rust/README.md). A bind mount needs a file to cover, whatever
+// is in it, and /system/bin/houdini{,64} keep the label of /system/bin.
+rust_defaults {
+    name: "wsa_houdini_mountpoint_rust_defaults",
+    defaults: ["wsa_rust_daemon_base_defaults"],
+    prefer_rlib: true,
+    srcs: ["rust/src/main.rs"],
+}
+
+rust_binary {
+    name: "wsa_houdini_mountpoint_rust",
+    stem: "houdini",
+    crate_name: "wsa_houdini_mountpoint",
+    defaults: ["wsa_houdini_mountpoint_rust_defaults"],
+}
+
+rust_binary {
+    name: "wsa_houdini64_mountpoint_rust",
+    stem: "houdini64",
+    crate_name: "wsa_houdini64_mountpoint",
+    defaults: ["wsa_houdini_mountpoint_rust_defaults"],
+}
+
+// What 32-bit ARM apps read as /proc/cpuinfo: native bridge bind-mounts
+// /system/etc/cpuinfo.arm.txt over it (the older /system/lib/arm/cpuinfo otherwise), and Houdini's
+// own copy in /vendor/lib/arm/cpuinfo is at neither place. Without it a 32-bit Unity game saw the
+// x86 processor (no neon, no vfpv3) and said "Your hardware does not support this application"
+// (#87). The same text as Houdini's.
+prebuilt_etc {
+    name: "wsa_cpuinfo_arm",
+    src: "cpuinfo.arm.txt",
+    filename: "cpuinfo.arm.txt",
+}
+
+// Google Play variant: ro.dalvik.vm.native.bridge=libndk_translation.so selects Google's
+// ARM64 translator (vendor/ndk_translation, see scripts/android/fetch_gms.sh) for 64-bit processes.
+// It has no 32-bit build, so the 32-bit zygote finds Houdini under the same name.
+install_symlink {
+    name: "wsa_ndk_translation32_houdini",
+    installed_location: "lib/libndk_translation.so",
+    symlink_target: "/vendor/lib/libhoudini.so",
+}

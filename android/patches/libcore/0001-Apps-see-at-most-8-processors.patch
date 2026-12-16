@@ -1,0 +1,36 @@
+Apps see at most 8 processors from Runtime.availableProcessors().
+
+Windows gives WSA's VM every thread of the PC, often 16 or more, and Android reports that count
+to apps. Apps are written for phones, which have 8 cores, 10 at the most, and some break on more:
+Hago (com.yy.hiyo) sizes its low-priority thread pool's core by this count under a fixed maximum
+of 15, so on a 16-thread CPU new ThreadPoolExecutor() throws IllegalArgumentException in
+Application.onCreate and the app never starts (wesmar/wsa-next#146).
+
+App processes (app ids from 10000 up, in every user) now get at most 8, what a phone has. They
+still run on every processor; only their own sizing sees 8. The system keeps the full count, and
+native sysconf() is unchanged: native code indexes per-CPU data with sched_getcpu(). The value is
+not cached, because Runtime is initialized in the zygote before an app's uid is set.
+
+diff --git a/ojluni/src/main/java/java/lang/Runtime.java b/ojluni/src/main/java/java/lang/Runtime.java
+--- a/ojluni/src/main/java/java/lang/Runtime.java
++++ b/ojluni/src/main/java/java/lang/Runtime.java
+@@ -743,7 +743,18 @@
+      * @since 1.4
+      */
+     public int availableProcessors() {
+-        return (int) Libcore.os.sysconf(_SC_NPROCESSORS_CONF);
++        // WSA-Rust: Windows gives Android every thread of the PC, often 16 or more, while apps are
++        // written for phones, which have 8 cores, 10 at the most. Some break on more: Hago sizes a
++        // thread pool's core by this count under a fixed maximum of 15, and the pool throws at
++        // start. Apps get at most 8, what a phone has. They still run on every processor, only
++        // their own sizing sees 8; the system keeps the full count. Not cached: this class is
++        // initialized in the zygote, before an app's uid is set.
++        final int phone = 8;
++        int processors = (int) Libcore.os.sysconf(_SC_NPROCESSORS_CONF);
++        if (processors > phone && Libcore.os.getuid() % 100000 >= 10000) {
++            return phone;
++        }
++        return processors;
+     }
+ 
+     /**

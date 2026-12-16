@@ -1,0 +1,66 @@
+# WSA-Rust on linux-msft-wsl-6.18.y: applied on top of the stock WSA 2407 config (audit/stock.config).
+# Only switches that are new in 6.18 or needed again because 6.18 moved a dependency.
+
+# Legacy iptables (netd, Android's firewall, tethering and NAT use iptables-legacy, not nftables)
+CONFIG_NETFILTER_XTABLES_LEGACY=y
+CONFIG_IP_NF_IPTABLES_LEGACY=y
+CONFIG_IP6_NF_IPTABLES_LEGACY=y
+CONFIG_IP_NF_ARPTABLES=y
+
+# cgroup v1 controllers that Android's cgroups.json mounts (/dev/cpuset, /dev/memcg)
+CONFIG_CPUSETS_V1=y
+CONFIG_MEMCG_V1=y
+
+# Android 15 base requirements (kernel/configs v/android-6.6/android-base.config) that need a nudge in 6.18
+CONFIG_BUG_ON_DATA_CORRUPTION=y
+CONFIG_NET_ACT_MIRRED=y
+CONFIG_IFB=y
+CONFIG_LEDS_CLASS_MULTICOLOR=y
+CONFIG_HID_PLAYSTATION=y
+CONFIG_PLAYSTATION_FF=y
+CONFIG_HID_WACOM=y
+
+# Android common kernel features ported from ACK android15-6.6 (scripts/android/kernel/port-ack.py)
+CONFIG_ASHMEM=y
+CONFIG_NETFILTER_XT_MATCH_QUOTA2=y
+CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG=y
+CONFIG_PROFILING=y
+CONFIG_TASK_XACCT=y
+CONFIG_TASK_IO_ACCOUNTING=y
+CONFIG_UID_SYS_STATS=y
+
+# Diagnostics: 256 KB kernel log (on a first boot the system_server watchdog's NMI backtraces
+# overflowed the stock 128 KB buffer and pushed out the start of the boot)
+CONFIG_LOG_BUF_SHIFT=18
+
+# Upstream 6.9+ FUSE passthrough requires CAP_SYS_ADMIN in FuseDaemon, which Android's
+# MediaProvider does not hold (ACK patches the check); leaving it on causes EPERM -> EFAULT
+# on every /sdcard/ write. Disabling it makes MediaProvider cleanly use standard FUSE.
+# CONFIG_FUSE_PASSTHROUGH is not set
+
+# SMB both ways (github.com/wesmar/wsa-next/discussions/90): the CIFS client mounts Windows
+# shares in Android, the in-kernel server (ksmbd) shares Android folders with Windows. ksmbd stays
+# idle until its user-space daemon (ksmbd.mountd) starts it. SMB1 stays off on both sides.
+CONFIG_CIFS=y
+# CONFIG_CIFS_ALLOW_INSECURE_LEGACY is not set
+CONFIG_SMB_SERVER=y
+# CONFIG_SMB_SERVER_KERBEROS5 is not set
+
+# Warnings stay warnings, as in the x64 stock config (Microsoft's ARM64 config turns them into
+# errors, and the WSL tree has an unused netvsc_wq in drivers/net/hyperv/netvsc.c).
+# CONFIG_WERROR is not set
+
+# Default hardening of both release kernels (PR #84).
+CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y
+
+# Import only. One VHCI controller; no in-guest exporter or gadget.
+CONFIG_USBIP_CORE=m
+CONFIG_USBIP_VHCI_HCD=m
+CONFIG_USBIP_VHCI_HC_PORTS=8
+CONFIG_USBIP_VHCI_NR_HCS=1
+# CONFIG_USBIP_HOST is not set
+# CONFIG_USBIP_VUDC is not set
+# CONFIG_USBIP_DEBUG is not set

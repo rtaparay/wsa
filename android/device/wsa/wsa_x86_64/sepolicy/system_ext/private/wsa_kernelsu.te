@@ -1,0 +1,14 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# KernelSU-Next mode (device/wsa/wsa_x86_64/kernelsu): init runs wsa-kernelsu before zygote; it
+# enters su, the root domain AOSP keeps for debuggable builds (permissive there), loads kernelsu.ko
+# from this image and starts ksud in KernelSU's own domain. wsa_elevated stores the KernelSU-Next
+# manager APK that WSA-Rust sends from Windows, and the flag.
+
+type wsa_kernelsu_exec, system_file_type, exec_type, file_type;
+type wsa_kernelsu_data_file, file_type, data_file_type, core_data_file_type;
+
+userdebug_or_eng(`
+  domain_auto_trans(init, wsa_kernelsu_exec, su)
+  allow wsa_elevated wsa_kernelsu_data_file:dir create_dir_perms;
+  allow wsa_elevated wsa_kernelsu_data_file:file create_file_perms;
+')

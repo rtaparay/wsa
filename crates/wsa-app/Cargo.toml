@@ -1,0 +1,37 @@
+[package]
+name = "wsa-app"
+description = "What WSA-Rust's command line and window share: the System trait, the host's settings, the Google Play row"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+wsa-apk = { path = "../wsa-apk" }
+wsa-biometrics = { path = "../wsa-biometrics" }
+wsa-bridges = { path = "../wsa-bridges" }
+wsa-cli = { path = "../wsa-cli" }
+wsa-core = { path = "../wsa-core" }
+wsa-host = { path = "../wsa-host" }
+wsa-hyperv = { path = "../wsa-hyperv" }
+wsa-keymap = { path = "../wsa-keymap" }
+wsa-lang = { path = "../wsa-lang" }
+wsa-manifest = { path = "../wsa-manifest" }
+wsa-win = { path = "../wsa-win" }
+windows = { workspace = true, features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_System_Console",
+  "Win32_System_SystemInformation",
+  "Win32_System_Time",
+] }
+
+[lints]
+workspace = true

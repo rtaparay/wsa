@@ -1,0 +1,5 @@
+# Only init's existing modprobe domain loads the two read-only system_ext modules.
+# The vsock importer does not receive sys_module or module_load.
+type wsa_usb_module_file, file_type, system_file_type;
+allow modprobe wsa_usb_module_file:file r_file_perms;
+allow modprobe wsa_usb_module_file:system module_load;

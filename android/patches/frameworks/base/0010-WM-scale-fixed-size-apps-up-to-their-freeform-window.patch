@@ -1,0 +1,38 @@
+WM: scale fixed-size apps up to their freeform window.
+
+An app that cannot be resized (resizeableActivity="false", most Unity games) runs in size
+compatibility mode with its own bounds, and Android 14 and later scale it only down to its window,
+or up in desktop mode. On WSA every app window is a freeform Windows window without desktop mode,
+so a maximized 1280x720 game stayed 1280x720 in the middle of a 3840x2160 window (#65). Microsoft's
+Android 13 framework filled the window; freeform windows scale up again here.
+
+diff --git a/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java b/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
+--- a/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
++++ b/services/core/java/com/android/server/wm/AppCompatSizeCompatModePolicy.java
+@@ -20,8 +20,6 @@ import static android.app.WindowConfiguration.ROTATION_UNDEFINED;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
+ import static android.content.res.Configuration.ORIENTATION_UNDEFINED;
+
+-import static com.android.server.wm.DesktopModeHelper.canEnterDesktopMode;
+-
+ import android.annotation.NonNull;
+ import android.annotation.Nullable;
+ import android.content.pm.ActivityInfo;
+@@ -430,12 +428,14 @@ final class AppCompatSizeCompatModePolicy {
+         final int contentH = resolvedAppBounds.height();
+         final int viewportW = containerAppBounds.width();
+         final int viewportH = containerAppBounds.height();
+         // Allow an application to be up-scaled if its window is smaller than its
+         // original container or if it's a freeform window in desktop mode.
++        // WSA-Rust (#65): every app window on WSA is a freeform Windows window, desktop mode or
++        // not, so a fixed-size app fills its window when the window grows, as on Microsoft's
++        // Android 13, instead of staying at its own size in the middle.
+         boolean shouldAllowUpscaling = !(contentW <= viewportW && contentH <= viewportH)
+-                || (canEnterDesktopMode(mActivityRecord.mAtmService.mContext)
+-                && newParentConfig.windowConfiguration.getWindowingMode()
+-                    == WINDOWING_MODE_FREEFORM);
++                || newParentConfig.windowConfiguration.getWindowingMode()
++                    == WINDOWING_MODE_FREEFORM;
+         return shouldAllowUpscaling ? Math.min(
+                 (float) viewportW / contentW, (float) viewportH / contentH) : 1f;
+     }

@@ -1,0 +1,10 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# Android's storage as a drive in Windows (device/wsa/wsa_x86_64/smb). It waits on vsock for
+# WSA-Rust on Windows; the kernel's SMB server starts only when the drive is turned on there.
+# NET_ADMIN: ksmbd takes its configuration from netlink senders that hold it.
+service wsa-smbd /system_ext/bin/wsa-smbd
+    class main
+    user system
+    group system inet media_rw
+    capabilities NET_ADMIN
+    socket wsa_smbd stream 0660 system system

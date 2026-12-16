@@ -1,0 +1,42 @@
+32-bit ARM: abort without std::__libcpp_verbose_abort.
+
+32-bit ARM apps run through WSA's Houdini, whose guest libraries in the vendor image are
+Android 13's: ICU 72, while this Android has only ICU 75 data (#164). WSA-Rust replaces Houdini's
+ICU with the 32-bit ARM ICU of this tree (tools build it with lunch aosp_arm64-bp1a-userdebug),
+but a failed libc++ check in libicuuc calls std::__libcpp_verbose_abort, which Android 13's
+libc++ does not export, so the guest linker could not load libicuuc at all. On 32-bit ARM those
+checks now abort without a message, the way libc++ itself does where the library lacks the
+function. No other architecture changes.
+
+diff --git a/icu4c/source/common/Android.bp b/icu4c/source/common/Android.bp
+--- a/icu4c/source/common/Android.bp
++++ b/icu4c/source/common/Android.bp
+@@ -45,6 +45,12 @@ cc_defaults {
+         "-Wno-sign-compare",
+     ],
+     rtti: true,
++    arch: {
++        arm: {
++            // Houdini's guest libc++ (Android 13) lacks std::__libcpp_verbose_abort.
++            cflags: ["-D_LIBCPP_VERBOSE_ABORT(...)=__builtin_abort()"],
++        },
++    },
+     target: {
+         android: {
+             cflags: [
+diff --git a/libandroidicuinit/Android.bp b/libandroidicuinit/Android.bp
+--- a/libandroidicuinit/Android.bp
++++ b/libandroidicuinit/Android.bp
+@@ -37,6 +37,12 @@ cc_library_static {
+         "-Wall",
+         "-Werror",
+     ],
++    arch: {
++        arm: {
++            // Houdini's guest libc++ (Android 13) lacks std::__libcpp_verbose_abort.
++            cflags: ["-D_LIBCPP_VERBOSE_ABORT(...)=__builtin_abort()"],
++        },
++    },
+     export_include_dirs: ["include"],
+     target: {
+         android: {

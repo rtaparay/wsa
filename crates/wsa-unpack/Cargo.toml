@@ -1,0 +1,20 @@
+[package]
+name = "wsa-unpack"
+description = "Streaming zstd, SHA-256 and checked tar unpacking of release components"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+wsa-manifest = { path = "../wsa-manifest" }
+# Pure-Rust zstd decoder; its window limit is configurable up to the format's maximum (see src/zstd.rs).
+# Default features: "std" and "hash" (XXH64, to verify frame checksums).
+ruzstd = "0.9.1"
+sha2 = "0.11.3"
+
+[lints]
+workspace = true

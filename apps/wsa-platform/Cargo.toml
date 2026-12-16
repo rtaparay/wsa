@@ -1,0 +1,75 @@
+[package]
+name = "wsa-platform"
+description = "WSA-Rust for Windows: installer, command line and background host; builds WSA-Rust.exe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "WSA-Rust"
+path = "src/main.rs"
+
+[features]
+# A test build: an executable signed with the project's test certificate counts as official.
+test-publisher = ["wsa-win/test-publisher"]
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# The command line, the console, the MSI actions and the process-level calls of main.cpp.
+wsa-cli = { path = "../../crates/wsa-cli" }
+# What the command line shares with the window: the System trait, the host's settings.
+wsa-app = { path = "../../crates/wsa-app" }
+# The window, the app file dialog and the share menu.
+wsa-window = { path = "../../crates/wsa-window" }
+wsa-dialogs = { path = "../../crates/wsa-dialogs" }
+# Install, update, remove, backup, WSA's settings, the root modes' APKs, starting Android.
+wsa-core = { path = "../../crates/wsa-core" }
+# Android's apps, NFC readers, the Windows proxy, the shared folders and their server.
+wsa-bridges = { path = "../../crates/wsa-bridges" }
+# The background host and the bridges with crates of their own.
+wsa-host = { path = "../../crates/wsa-host" }
+wsa-usb = { path = "../../crates/wsa-usb" }
+wsa-telephony = { path = "../../crates/wsa-telephony" }
+wsa-biometrics = { path = "../../crates/wsa-biometrics" }
+wsa-bluetooth = { path = "../../crates/wsa-bluetooth" }
+wsa-keymap = { path = "../../crates/wsa-keymap" }
+# The touch frame of the debug builds' `touch tap`.
+wsa-proto = { path = "../../crates/wsa-proto" }
+# WSA's VM: is it running, the compute systems' list.
+wsa-hyperv = { path = "../../crates/wsa-hyperv" }
+# The release manifest and the plan of `check`.
+wsa-manifest = { path = "../../crates/wsa-manifest" }
+# The app file of `install-apk`, sizes as text.
+wsa-apk = { path = "../../crates/wsa-apk" }
+# The English string table.
+wsa-lang = { path = "../../crates/wsa-lang" }
+# Settings, signature, elevation, the host's verdict.
+wsa-win = { path = "../../crates/wsa-win" }
+# The GPU Android renders on (`status`).
+windows = { workspace = true, features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+# The installed memory, local times, the window's named event.
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Console",
+  "Win32_System_SystemInformation",
+  "Win32_System_Time",
+] }
+
+[build-dependencies]
+# Compiles resources/app.rc (icons, application manifest, version information, the English
+# STRINGTABLE) with the Windows SDK's rc.exe and links the .res into the executable. Chosen over
+# winresource/winres, which generate their own .rc from Cargo metadata and cannot take the
+# project's existing app.rc (with its #includes of resource.h and lang/en.rc) unchanged, and over
+# calling rc.exe by hand, which would mean re-implementing the SDK and include-path discovery it
+# does (registry, vswhere, INCLUDE). MIT licensed.
+embed-resource = "3.0.12"
+
+[lints]
+workspace = true

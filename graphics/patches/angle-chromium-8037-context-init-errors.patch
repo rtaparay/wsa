@@ -1,0 +1,204 @@
+From: Marek Wesolowski (wesmar) - WSA-Next
+Subject: [PATCH] Reject unusable contexts after EGL binding failures
+
+Propagate failures in backend initialization to eglMakeCurrent. Initialize the
+backend before creating default GLES objects, as the Vulkan vertex array uses
+the backend's empty buffer. Release any resources acquired during a failed
+Vulkan initialization and let EGL destroy a context that was never bound
+without trying to bind it again.
+
+Publish the thread's current context only when the renderer and frontend have
+both accepted the binding. Drop the thread's reference if rebinding the same
+context fails. GLES entry points can then use their normal no-context path.
+
+Base: ANGLE chromium/8037 (M154) b52e7ee002499a95cb740fb74ed729fd2ecb906d
+Applies after the WSA ANGLE patches.
+
+diff --git a/src/libANGLE/Context.h b/src/libANGLE/Context.h
+--- a/src/libANGLE/Context.h
++++ b/src/libANGLE/Context.h
+@@ -1001,7 +1001,7 @@
+     void onProgramPipelineDestroy(const ProgramPipeline *programPipeline) const;
+ 
+   private:
+-    void initializeDefaultResources();
++    egl::Error initializeDefaultResources();
+     void releaseSharedObjects();
+ 
+     angle::Result prepareForDraw(PrimitiveMode mode);
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -794,11 +794,18 @@
+     return egl::NoError();
+ }
+ 
+-void Context::initializeDefaultResources()
++egl::Error Context::initializeDefaultResources()
+ {
+     mImplementation->setMemoryProgramCache(mMemoryProgramCache);
+ 
+     initCaps();
++
++    // The backend must be ready before creating the default objects that depend on it.
++    if (mImplementation->initialize(mDisplay->getImageLoadContext()) != angle::Result::Continue)
++    {
++        markContextLost(GraphicsResetStatus::UnknownContextReset);
++        return egl::Error(EGL_BAD_ALLOC, "Failed to initialize the rendering context");
++    }
+ 
+     mState.initialize(this);
+ 
+@@ -883,8 +890,6 @@
+     }
+ 
+     mState.initializeZeroTextures(this, mZeroTextures);
+-
+-    ANGLE_CONTEXT_TRY(mImplementation->initialize(mDisplay->getImageLoadContext()));
+ 
+     // Add context into the share group
+     mState.getShareGroup()->addSharedContext(this);
+@@ -928,6 +933,8 @@
+     mCopyImageDirtyBits |= kCopyImageDirtyBitsBase;
+     mCopyImageDirtyObjects |= kCopyImageDirtyObjectsBase;
+     mTilingDirtyObjects |= kTilingDirtyObjectsBase;
++
++    return egl::NoError();
+ }
+ 
+ egl::Error Context::onDestroy(const egl::Display *display)
+@@ -1088,7 +1095,11 @@
+ 
+     if (!mHasBeenCurrent)
+     {
+-        initializeDefaultResources();
++        if (isContextLost())
++        {
++            return egl::Error(EGL_CONTEXT_LOST);
++        }
++        ANGLE_TRY(initializeDefaultResources());
+         initRendererString();
+         initVendorString();
+         initVersionStrings();
+diff --git a/src/libANGLE/Display.cpp b/src/libANGLE/Display.cpp
+--- a/src/libANGLE/Display.cpp
++++ b/src/libANGLE/Display.cpp
+@@ -2074,19 +2074,33 @@
+     }
+ 
+     {
+-        ScopedContextMutexLock lock(context != nullptr ? &context->getContextMutex() : nullptr);
++        ScopedContextMutexAddRefLock lock(context != nullptr ? &context->getContextMutex()
++                                                            : nullptr);
++
++        auto error = mImplementation->makeCurrent(this, drawSurface, readSurface, context);
++        if (!error.isError() && context != nullptr)
++        {
++            error = context->makeCurrent(this, drawSurface, readSurface);
++        }
++        if (error.isError())
++        {
++            // The thread's GLES dispatch must never see a partially bound context.
++            thread->setCurrent(nullptr);
++            if (!contextChanged && context != nullptr)
++            {
++                context->release();
++                if (!context->isReferenced() && context->isDestroyed())
++                {
++                    ANGLE_TRY(context->getDisplay()->releaseContext(context, thread));
++                }
++            }
++            return error;
++        }
+ 
+         thread->setCurrent(context);
+-
+-        ANGLE_TRY(mImplementation->makeCurrent(this, drawSurface, readSurface, context));
+-
+-        if (context != nullptr)
+-        {
+-            ANGLE_TRY(context->makeCurrent(this, drawSurface, readSurface));
+-            if (contextChanged)
+-            {
+-                context->addRef();
+-            }
++        if (context != nullptr && contextChanged)
++        {
++            context->addRef();
+         }
+     }
+ 
+@@ -2261,9 +2275,9 @@
+         return NoError();
+     }
+ 
+-    // For external context, we cannot change the current native context, and the API user should
+-    // make sure the native context is current.
+-    if (context->isExternal())
++    // External contexts are made current by the caller. A context that has never been current
++    // has no default resources to release, so it does not need a temporary binding either.
++    if (context->isExternal() || !context->hasBeenCurrent())
+     {
+         // Need AddRefLock because there may be ContextMutex destruction.
+         ScopedContextMutexAddRefLock lock(context->getContextMutex());
+diff --git a/src/libANGLE/renderer/vulkan/ContextVk.h b/src/libANGLE/renderer/vulkan/ContextVk.h
+--- a/src/libANGLE/renderer/vulkan/ContextVk.h
++++ b/src/libANGLE/renderer/vulkan/ContextVk.h
+@@ -942,6 +942,8 @@
+     void updateCurrentActiveStreamingAttribsMask(const gl::Context *context);
+ 
+   private:
++    angle::Result initializeImpl(const angle::ImageLoadContext &imageLoadContext);
++
+     // Dirty bits.
+     enum DirtyBitType : size_t
+     {
+diff --git a/src/libANGLE/renderer/vulkan/ContextVk.cpp b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+--- a/src/libANGLE/renderer/vulkan/ContextVk.cpp
++++ b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+@@ -1407,6 +1407,45 @@
+ {
+     ANGLE_TRACE_EVENT0("gpu.angle", "ContextVk::initialize");
+ 
++    angle::Result result = initializeImpl(imageLoadContext);
++    if (result == angle::Result::Continue)
++    {
++        return result;
++    }
++
++    // The context has not submitted any work. Release resources acquired before the failure.
++    VkDevice device = getDevice();
++    mDefaultUniformStorage.release(this);
++    mEmptyBuffer.release(this);
++    for (vk::DynamicBuffer &buffer : mStreamedVertexBuffers)
++    {
++        buffer.destroy(mRenderer);
++    }
++    for (vk::DynamicQueryPool &pool : mQueryPools)
++    {
++        pool.destroy(device);
++    }
++    if (mOutsideRenderPassCommands != nullptr)
++    {
++        mOutsideRenderPassCommands->releaseCommandPool();
++        mRenderer->recycleOutsideRenderPassCommandBufferHelper(&mOutsideRenderPassCommands);
++    }
++    if (mRenderPassCommands != nullptr)
++    {
++        mRenderPassCommands->releaseCommandPool();
++        mRenderer->recycleRenderPassCommandBufferHelper(&mRenderPassCommands);
++    }
++    mCommandPools.outsideRenderPassPool.destroy(device);
++    mCommandPools.renderPassPool.destroy(device);
++    if (mCurrentQueueSerialIndex != kInvalidQueueSerialIndex)
++    {
++        releaseQueueSerialIndex();
++    }
++    return result;
++}
++
++angle::Result ContextVk::initializeImpl(const angle::ImageLoadContext &imageLoadContext)
++{
+     mImageLoadContext = imageLoadContext;
+ 
+     ANGLE_TRY(mShareGroupVk->unifyContextsPriority(this));

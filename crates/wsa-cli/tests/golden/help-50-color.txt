@@ -1,0 +1,286 @@
+[1mWSA-Rust 0.5.0 - Windows Subsystem for Android with Android 15[0m
+
+Usage: WSA-Rust.exe <command> [options]   (no
+command: graphical interface)
+
+[1mInstallation:[0m
+  [38;2;61;220;132mstatus[38;2;150;205;170m[0m
+      Windows,    Virtual    Machine    Platform,
+      developer mode, installed WSA
+  [38;2;61;220;132mcheck[38;2;150;205;170m[0m
+      read  the  release  manifest  and show what
+      would be downloaded
+  [38;2;61;220;132minstall[38;2;150;205;170m[0m
+      download,   verify,   unpack  and  register
+      WSA-Rust (administrator)
+  [38;2;61;220;132mverify[38;2;150;205;170m [folder][0m
+      check  that  the  installed  Android  is an
+      official release, unchanged
+  [38;2;61;220;132muninstall[38;2;150;205;170m[0m
+      remove WSA-Rust; Android apps and data stay
+      for the next installation
+  [38;2;61;220;132muninstall[38;2;150;205;170m --all[0m
+      remove  everything:  also  Android apps and
+      data,   their   Start   menu   entries  and
+      associations,      WSA-Rust's     settings;
+      developer mode and Virtual Machine Platform
+      are  turned  off  again  if WSA-Rust turned
+      them  on  (administrator).  Installed  with
+      WSA-Rust   Setup   (WSA-Rust.msi):  Windows
+      Installer removes it
+  [38;2;61;220;132mversion[38;2;150;205;170m[0m
+      print the version
+
+[1mAndroid:[0m
+  [38;2;61;220;132mlaunch[38;2;150;205;170m[0m
+      start  Android  with  the app chosen for it
+      (launch-app),   else   the  Play  Store  or
+      Android's Settings
+  [38;2;61;220;132mlaunch-app[38;2;150;205;170m [<package>|default][0m
+      the  app  that launch and the Launch button
+      open:  any  app  WSA can open (see the apps
+      panel),  a  launcher  such as Lawnchair too
+      (its  home  screen  opens  in a window, the
+      apps  started  from  it in windows of their
+      own;  leave  Microsoft's home app Android's
+      default).   default:  the  Play  Store,  or
+      Android's    Settings.   In   the   window:
+      right-click  an app in the apps panel > Use
+      for the Launch button
+  [38;2;61;220;132msettings[38;2;150;205;170m[0m
+      open  Android's own settings (networks, the
+      SIM, apps, storage)
+  [38;2;61;220;132mfiles[38;2;150;205;170m[0m
+      open Android's own file manager (Downloads,
+      shared storage, the PC's drives and folders
+      in /sdcard/PC)
+  [38;2;61;220;132mstop[38;2;150;205;170m[0m
+      stop  WSA  and  free its memory, nothing is
+      removed;  it  starts  again  with  the next
+      Android app (administrator)
+  [38;2;61;220;132mkeep-running[38;2;150;205;170m [on|off][0m
+      keep Android running in the background (off
+      by  default):  apps  without a window go on
+      working  until  WSA  is  stopped,  and  WSA
+      starts  with  Windows  (WSA's  "Continuous"
+      subsystem resources; turns auto-stop off)
+  [38;2;61;220;132mauto-stop[38;2;150;205;170m [on|off][0m
+      stop WSA as soon as the last Android window
+      closes  (off  by  default: WSA stops on its
+      own  after  a  while;  music  and Bluetooth
+      audio  from apps without a window would end
+      too)
+  [38;2;61;220;132mmemory[38;2;150;205;170m [default|<GB>][0m
+      the memory of WSA's VM (WSA's own setting),
+      from Android's next start
+  [38;2;61;220;132mdeveloper-mode[38;2;150;205;170m [on|off|settings][0m
+      WSA's     developer     mode     (adb    at
+      127.0.0.1:58526):   on/off  from  Android's
+      next  start;  settings  opens WSA Settings'
+      page, which switches it at once
+  [38;2;61;220;132mproxy[38;2;150;205;170m [on|off][0m
+      Android follows the proxy Windows uses (off
+      by  default):  while  Windows  uses an HTTP
+      proxy   (set   by  hand,  by  a  script  or
+      detected), Android's connections go through
+      it; the status shows the proxy found now
+  [38;2;61;220;132mregister[38;2;150;205;170m[0m
+      register  this  PC  with  Google  Play: the
+      background  host  copies  the device ID and
+      opens  Google's  page  (Android  is started
+      first  when  it  has not handed the ID over
+      yet)
+  [38;2;61;220;132mrefresh-google-play[38;2;150;205;170m[0m
+      have  Android check in with Google at once,
+      say until when Google allows the device ID,
+      and  clear the cached verdict (exit code 1:
+      not allowed)
+
+[1mAndroid apps:[0m
+  [38;2;61;220;132mapps[38;2;150;205;170m[0m
+      the  apps  installed  by  the  user:  name,
+      package, version code
+  [38;2;61;220;132minstall-apk[38;2;150;205;170m <file>[0m
+      install  or  update  an Android app from an
+      .apk,  .apks or .apkm (split APKs) or .xapk
+      file  (with  its OBB game data) through the
+      background host: no developer mode, no adb;
+      Android is started when it is not running
+  [38;2;61;220;132mapk-info[38;2;150;205;170m <file>[0m
+      what  install-apk  would  install from that
+      file: the app, its APKs and OBBs
+  [38;2;61;220;132muninstall-apk[38;2;150;205;170m <package> --yes[0m
+      remove such an app (with its data)
+  [38;2;61;220;132mclear-data[38;2;150;205;170m <package> --yes[0m
+      clear  an app's data, as Android's Settings
+      > Apps > Storage does
+  [38;2;61;220;132mshare[38;2;150;205;170m [--package <package>] <file>...[0m
+      hand  files  to  an  Android app as Android
+      shares  files  (a  menu of the apps without
+      --package; Explorer: Send to > Android app)
+  [38;2;61;220;132mapps-in-windows[38;2;150;205;170m [on|off][0m
+      Android  apps  in  the  Start  menu  and in
+      Settings  >  Apps (on by default; off: they
+      stay installed in Android and in WSA-Rust's
+      apps panel)
+  [38;2;61;220;132mapps-folder[38;2;150;205;170m [<name>|off][0m
+      keep the Start menu entries of Android apps
+      in  one Start menu folder (none by default;
+      off: back in the Start menu itself)
+
+[1mFiles, drives and backups:[0m
+  [38;2;61;220;132mshare-folders[38;2;150;205;170m [on|off][0m
+      WSA's  Share  user  folders:  Android shows
+      your Windows user folder as /sdcard/Windows
+      (off by default; from Android's next start)
+  [38;2;61;220;132mwindows-folders[38;2;150;205;170m [drives on|off | add <folder> | remove <folder>][0m
+      Windows drives and folders in Android while
+      WSA   runs:   every  local  drive  (off  by
+      default)  at /sdcard/PC/C, /sdcard/PC/D...,
+      and the folders added at /sdcard/PC/<name>,
+      with your rights but not an administrator's
+  [38;2;61;220;132mandroid-drive[38;2;150;205;170m [on|off][0m
+      Android's  storage  (/sdcard) as a drive in
+      Windows  while  WSA  runs  (off by default;
+      Windows 11 24H2 or later)
+  [38;2;61;220;132mbackup[38;2;150;205;170m <folder>[0m
+      copy Android's data (apps, accounts, files)
+      into  a  new  folder there; WSA stops while
+      its disks are copied (administrator)
+  [38;2;61;220;132mrestore[38;2;150;205;170m <folder> --yes[0m
+      put  such  a  backup  in place of Android's
+      data;    the   replaced   data   stays   in
+      LocalCache\WSA-Rust   data  before  restore
+      until the next restore (administrator)
+  [38;2;61;220;132mdiscard-previous[38;2;150;205;170m --yes[0m
+      delete that replaced data once the restored
+      Android works
+
+[1mDevices:[0m
+  [38;2;61;220;132mbluetooth[38;2;150;205;170m[0m
+      give  Android  the  PC's  Bluetooth adapter
+      until Ctrl+C (administrator)
+  [38;2;61;220;132mbluetooth[38;2;150;205;170m --list-vms[0m
+      what   the  Host  Compute  Service  reports
+      (diagnostics)
+  [38;2;61;220;132mnfc[38;2;150;205;170m [on|off|--list-readers][0m
+      give  Android  the  PC's NFC reader (off by
+      default)
+  [38;2;61;220;132mnfc[38;2;150;205;170m reader <auto|name>[0m
+      select a PC/SC reader by its full name
+  [38;2;61;220;132musb[38;2;150;205;170m --list [--all][0m
+      the  PC's USB devices and their ids (--all:
+      also the blocked ones)
+  [38;2;61;220;132musb[38;2;150;205;170m --status[0m
+      whether a USB device is in Android now
+  [38;2;61;220;132musb[38;2;150;205;170m --attach <id>[0m
+      give     Android     that     USB    device
+      (administrator)
+  [38;2;61;220;132musb[38;2;150;205;170m --detach[0m
+      give it back to Windows (administrator)
+  [38;2;61;220;132musb[38;2;150;205;170m --switch-driver <id>[0m
+      change  a compatible USB driver explicitly;
+      --restore-driver <id> puts the previous one
+      back (administrator)
+  [38;2;61;220;132mhello[38;2;150;205;170m[0m
+      bridge  Windows  Hello (fingerprint/PIN) to
+      Android until Ctrl+C (administrator)
+  [38;2;61;220;132mhello[38;2;150;205;170m --check[0m
+      check  whether  Windows Hello is configured
+      for this Windows account
+  [38;2;61;220;132mhello[38;2;150;205;170m --test[0m
+      prompt  Windows  Hello  right now to verify
+      the reader/PIN
+  [38;2;61;220;132mhello[38;2;150;205;170m remember [off|5|30|lock] [--yes][0m
+      let Android apps that ask for a fingerprint
+      in   without  asking  again  for  5  or  30
+      minutes,  or until Windows is locked, after
+      one  Windows  Hello  confirmation  (off  by
+      default;  locking  Windows  always ends it;
+      root still asks every time)
+  [38;2;61;220;132mmodem[38;2;150;205;170m[0m
+      the  PC's  modem  as  Android sees it: SIM,
+      network, signal, SMS centre (diagnostics)
+  [38;2;61;220;132mkeymapper[38;2;150;205;170m [on|off][0m
+      keys  and  the  mouse  as fingers for games
+      that  have a key map (on by default; F12 in
+      the game turns its key map on and off)
+
+[1mRoot:[0m
+  [38;2;61;220;132melevation[38;2;150;205;170m [on|off][0m
+      root  for  Android  apps:  an  app  runs "0
+      [command]"  (root  is  uid  0)  and Windows
+      Hello  confirms  every  request  on this PC
+      (off by default)
+  [38;2;61;220;132melevation[38;2;150;205;170m su on|off[0m
+      also  offer  root  apps  the name they look
+      for, su (a link to 0)
+  [38;2;61;220;132melevation[38;2;150;205;170m magisk on|off[0m
+      root  through  the  official Magisk instead
+      (downloaded    from    topjohnwu's   GitHub
+      releases  and  checked):  su  for  the apps
+      granted in Magisk, Zygisk, modules
+  [38;2;61;220;132melevation[38;2;150;205;170m kernelsu on|off[0m
+      root   through   KernelSU-Next  instead  of
+      Magisk  (releases that list it): its kernel
+      module   is   in  the  signed  images,  its
+      official  manager  comes  from  its  GitHub
+      release,  checked;  su for the apps granted
+      in the manager, modules
+
+[1mGraphics:[0m
+  [38;2;61;220;132mgles31[38;2;150;205;170m [on|off][0m
+      OpenGL    ES    3.1    for   Android   apps
+      (experimental,   off   by   default;   from
+      Android's next start): OpenGL ES on ANGLE's
+      Vulkan backend
+  [38;2;61;220;132mvulkan-apps[38;2;150;205;170m [on|off][0m
+      Vulkan  for Android apps (experimental, off
+      by  default; from Android's next start), on
+      WSA's  own  D3D12 path (WSA's Vulkan driver
+      option);  for  games and benchmarks: Chrome
+      then draws through it too, and on non-Intel
+      GPUs its videos stay black
+
+[1mTranslations and Setup:[0m
+  [38;2;61;220;132mlng-export[38;2;150;205;170m <file>[0m
+      write  the  English  strings  (start  of  a
+      translation)
+  [38;2;61;220;132mlng-check[38;2;150;205;170m [file][0m
+      coverage  and placeholder check of language
+      files
+  [38;2;61;220;132mmsi[38;2;150;205;170m stop-hosts | msi uninstall <SID> [--all][0m
+      used  by WSA-Rust Setup (LocalSystem): stop
+      the   background  host  in  every  session;
+      remove  WSA-Rust  as  the  user who removes
+      Setup, without a second UAC prompt
+
+[1mOptions:[0m
+  [38;2;61;220;132m--source[38;2;150;205;170m <s>[0m
+      local  (http://localhost/wsa-rust),  mirror
+      (kvc.pl),   github,   or   the   URL  of  a
+      manifest.json
+  [38;2;61;220;132m--dir[38;2;150;205;170m <folder>[0m
+      install    folder    (default    C:\Program
+      Files\WSA)
+  [38;2;61;220;132m--files-only[38;2;150;205;170m[0m
+      install:  files  only,  do  not  touch  the
+      Windows registration
+  [38;2;61;220;132m--keep-downloads[38;2;150;205;170m[0m
+      install: keep the compressed downloads
+  [38;2;61;220;132m--older[38;2;150;205;170m[0m
+      install:  go  back  to the source's release
+      when  it  is  older  than the installed one
+      (without   it,  an  older  release  is  not
+      installed)
+  [38;2;61;220;132m--yes[38;2;150;205;170m[0m
+      install:  accept  the  questions (developer
+      mode,  Virtual  Machine Platform, replacing
+      WSA  from  the Microsoft Store); uninstall:
+      confirm
+  [38;2;61;220;132m--no-progress[38;2;150;205;170m[0m
+      no progress bar
+
+Exit codes: 0 ok, 1 failed, 2 usage, 3
+unavailable, 4 canceled, 5 restart Windows to
+finish

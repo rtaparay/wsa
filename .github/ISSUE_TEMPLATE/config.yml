@@ -1,0 +1,15 @@
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/wesmar/wsa-next/discussions
+    about: Ask, suggest, or show how it runs on your PC.
+  - name: Windows on ARM (Snapdragon X)
+    url: https://github.com/wesmar/wsa-next/discussions/24
+    about: The ARM64 preview thread with news, test results and logs.
+  - name: Play Integrity, Play Protect and anti-cheat policy
+    url: https://github.com/wesmar/wsa-next/discussions/92
+    about: WSA-Rust is for everyday apps and tools, not a gaming emulator - read before reporting a game.
+  - name: How WSA-Next is made, and why releases come in batches
+    url: https://github.com/wesmar/wsa-next/discussions/44
+    about: One person, one laptop, two architectures.

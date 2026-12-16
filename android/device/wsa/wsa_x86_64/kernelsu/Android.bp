@@ -1,0 +1,49 @@
+// WSA-Next © 2026 Marek Wesołowski - wesmar
+// KernelSU-Next mode: root for apps through KernelSU-Next, started before zygote (wsa-kernelsu.sh).
+// Debuggable builds only (PRODUCT_PACKAGES_DEBUG): it runs in su, the root domain AOSP keeps for
+// them. kernelsu.ko is not kept in git: scripts/android/build.sh copies it here from $KERNELSU_KO, the module
+// built with the release's kernel (scripts/android/kernel/build-kernel.sh).
+
+sh_binary {
+    name: "wsa-kernelsu",
+    // Off when WSA_RUST_DAEMONS (wsa_common.mk) picks the Rust one below.
+    enabled: select(soong_config_variable("wsa", "rust_daemons"), {
+        true: false,
+        default: true,
+    }),
+    src: "wsa-kernelsu.sh",
+    filename: "wsa-kernelsu",
+    system_ext_specific: true,
+    init_rc: ["wsa-kernelsu.rc"],
+}
+
+// /system_ext/etc/kernelsu/kernelsu.ko, loaded only by wsa-kernelsu. prebuilt_etc (not
+// prebuilt_kernel_modules) exports a Make target for PRODUCT_PACKAGES_DEBUG and copies the
+// module as built, without running depmod or strip.
+prebuilt_etc {
+    name: "wsa-kernelsu-module",
+    src: "kernelsu.ko",
+    filename: "kernelsu.ko",
+    sub_dir: "kernelsu",
+    system_ext_specific: true,
+}
+
+// The same in Rust (device/wsa/common/rust/README.md): same name, path, init script and SELinux
+// label, so the policy that moves it to su does not change.
+rust_binary {
+    name: "wsa-kernelsu_rust",
+    stem: "wsa-kernelsu",
+    crate_name: "wsa_kernelsu",
+    defaults: ["wsa_rust_daemon_defaults"],
+    srcs: ["rust/src/main.rs"],
+    init_rc: ["wsa-kernelsu.rc"],
+    rustlibs: ["libwsa_rootmode"],
+}
+
+rust_test_host {
+    name: "wsa-kernelsu_rust_test",
+    crate_name: "wsa_kernelsu_test",
+    defaults: ["wsa_rust_daemon_test_defaults"],
+    srcs: ["rust/src/main.rs"],
+    rustlibs: ["libwsa_rootmode_fake"],
+}

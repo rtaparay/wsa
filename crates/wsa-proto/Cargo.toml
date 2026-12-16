@@ -1,0 +1,17 @@
+[package]
+name = "wsa-proto"
+description = "Wire formats of the vsock bridges between WSA-Rust.exe and Android (no_std)"
+version.workspace = true
+# The rustc of AOSP android-15.0.0_r36 and the edition it knows: the Android daemons are built from
+# these sources too (android/device/wsa/common/rust). clippy warns about anything newer.
+edition = "2021"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version = "1.81"
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

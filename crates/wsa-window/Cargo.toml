@@ -1,0 +1,50 @@
+[package]
+name = "wsa-window"
+description = "WSA-Rust's main window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+wsa-apk = { path = "../wsa-apk" }
+wsa-app = { path = "../wsa-app" }
+wsa-bluetooth = { path = "../wsa-bluetooth" }
+wsa-bridges = { path = "../wsa-bridges" }
+# The command line's help, for Help > Command line.
+wsa-cli = { path = "../wsa-cli" }
+wsa-core = { path = "../wsa-core" }
+wsa-dialogs = { path = "../wsa-dialogs" }
+wsa-gui = { path = "../wsa-gui" }
+wsa-host = { path = "../wsa-host" }
+wsa-hyperv = { path = "../wsa-hyperv" }
+wsa-keymap = { path = "../wsa-keymap" }
+wsa-lang = { path = "../wsa-lang" }
+wsa-manifest = { path = "../wsa-manifest" }
+wsa-win = { path = "../wsa-win" }
+windows = { workspace = true, features = [
+  "Devices_Bluetooth",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+wsa-biometrics = { path = "../wsa-biometrics" }
+# The tests show the window on a desktop of its own, which nobody sees.
+windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
+
+[lints]
+workspace = true

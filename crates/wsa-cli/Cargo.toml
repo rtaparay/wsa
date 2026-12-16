@@ -1,0 +1,44 @@
+[package]
+name = "wsa-cli"
+description = "WSA-Rust's command line: the same syntax, help and output as the C++ one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# lng-check / lng-export: the built-in English table and the .lng checks.
+wsa-lang = { path = "../wsa-lang" }
+# apk-info: the app file inspection and its text.
+wsa-apk = { path = "../wsa-apk" }
+# --source: the release sources (github, mirror, local).
+wsa-manifest = { path = "../wsa-manifest" }
+# Elevation, the executable's path, ErrorText, COM.
+wsa-win = { path = "../wsa-win" }
+# The console, the command line, the process hardening and the MSI custom actions.
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Environment",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

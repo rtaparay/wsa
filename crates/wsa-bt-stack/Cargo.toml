@@ -1,0 +1,17 @@
+[package]
+name = "wsa-bt-stack"
+description = "Bluetooth H4, HCI, L2CAP, SDP and RFCOMM logic of the Bluetooth bridge (sans-IO)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# AES-128 for the security function e (HCI LE Encrypt, LE legacy pairing); replaces Windows CNG.
+aes = "0.8.4"
+
+[lints]
+workspace = true

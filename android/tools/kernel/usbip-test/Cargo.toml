@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# WSA-Next © 2026 Marek Wesołowski - wesmar
+# The init of the diskless guest that tests the kernel's USB/IP modules (src/main.rs). A static program:
+#   cargo build --release --target x86_64-unknown-linux-musl --manifest-path android/tools/kernel/usbip-test/Cargo.toml
+[package]
+name = "usbip-test"
+description = "PID 1 of a diskless test VM: a synthetic USB device over vsock into the kernel's VHCI"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "GPL-2.0-only"
+publish = false
+
+# Not part of the repository's root workspace.
+[workspace]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wsa-proto = { path = "../../../../crates/wsa-proto" }
+wsa-guest = { path = "../../../device/wsa/common/rust/wsa-guest" }
+libc = "=0.2.161"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
