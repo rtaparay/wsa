@@ -70,7 +70,7 @@ scripts/android/fetch_gms.sh /path/to/aosp
 WSA_PRODUCT=wsa_x86_64_gapps scripts/android/build.sh /path/to/aosp [vendor_wsa_dir] userdebug
 ```
 
-Every script of `scripts/` is also a `cargo xtask` command in Rust (`cargo xtask help`; table in `docs/compilacion.md` 3.4): `image`, `kernel`, `gms`, `deploy`... The scripts are the reference until a real AOSP build has used the commands, so a fix goes into both.
+Every script of `scripts/` is also a `cargo xtask` command in Rust (`cargo xtask help`; table in `docs/compilacion.md` 3.4): `image`, `kernel`, `gms`, `deploy`... The scripts are the reference until a real AOSP build has used the commands, so a fix goes into both. The exception is `scripts/android16/build-android16.ps1` (with `android16.sh`), an experimental Android 16 build without an xtask command: it adapts a copy of the tree, and patches ported to 16 go in `android/patches-16/` (`docs/android-16.md`).
 
 `build.sh` rsyncs `android/device/wsa/` into the AOSP tree and applies `android/patches/<aosp project path>/*.patch` in name order. It skips a project whose stack is already applied, then lunches, builds and converts the result to VHDX. The kernel is built separately with `scripts/android/kernel/build-kernel.sh`. `scripts/android/deploy-test.ps1 -ImagesDir <dir> [-FreshData]` installs the images into a registered WSA and checks the boot over adb at `127.0.0.1:58526`.
 

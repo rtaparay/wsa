@@ -286,7 +286,7 @@ Qué hay en el repositorio:
 | `crates/` | las bibliotecas de las que está hecho ([tabla](README.md#languages-and-technologies)) y `xtask` |
 | `resources/`, `installer/` | textos, iconos y traducciones de la aplicación y del instalador |
 | `android/` | configuración, daemons, parches y kernel de la imagen de Android |
-| `scripts/` | scripts de Windows; los de Android están en `scripts/android/` |
+| `scripts/` | scripts de Windows; los de Android están en `scripts/android/`, y los de Android 16, experimentales, en `scripts/android16/` |
 | `docs/` | guías en español |
 
 Las aplicaciones de Microsoft y de Google no están en el repositorio y no se deben subir a él.
@@ -332,6 +332,7 @@ La variante con Google Play y el resto de pasos están en [Building](README.md#t
 | [compilacion.md](docs/compilacion.md) | todas las formas de compilar y sus errores habituales |
 | [instalar-y-ejecutar.md](docs/instalar-y-ejecutar.md) | instalar y probar en local, y publicar |
 | [firma-codigo.md](docs/firma-codigo.md) | certificados y firma |
+| [android-16.md](docs/android-16.md) | crear una imagen de Android 16 (experimental, aún sin terminar) |
 | [plan-migracion-rust.md](docs/plan-migracion-rust.md) | estado de la migración de C++ a Rust |
 
 ## Preguntas y fallos

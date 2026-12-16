@@ -1216,6 +1216,7 @@ android/                      everything that builds the Android images
                               (kernelsu/: the KernelSU-Next release and our patches to it)
     locales/SetLocales.java   list every language on the device (Play then adds all language splits)
   reports/                    scanner output (generated locally, not committed)
+scripts/android16/            experimental build of Android 16, unfinished (docs/android-16.md, in Spanish)
 scripts/android/              the build and test scripts of the images. `cargo xtask` has each of them as a
                               command in Rust (cargo xtask help)
   build.sh                    sync into AOSP, apply patches, lunch, build, convert to VHDX

@@ -14,6 +14,7 @@ repositorio (el original está en [wesmar/wsa-next](https://github.com/wesmar/ws
 | [caracteristicas.md](caracteristicas.md) | Inventario de funciones de WSA-Next y cómo se traslada cada una: módulo actual, crate destino, APIs de Windows, fase |
 | [historias-de-usuario.md](historias-de-usuario.md) | Historias de usuario por épica, con criterios de aceptación |
 | [compilacion.md](compilacion.md) | Cómo compilar en Windows, Linux y macOS (nativo, cruzado y pruebas), durante la transición y al final |
+| [android-16.md](android-16.md) | Crear una imagen de Android 16 (experimental): requisitos, pasos del script, parches que faltan y cómo adaptarlos |
 | [firma-codigo.md](firma-codigo.md) | Conseguir un certificado de firma de código propio: opciones, ensayo con certificado de prueba, qué firmar (`signtool`, `New-FileCatalog -CatalogVersion 2.0`), cómo sacar los valores del editor para el código y la identidad de la app |
 
 > **Actualización 2026-12-12:** la estrategia cambió a reescritura al lado del C++: el código C++

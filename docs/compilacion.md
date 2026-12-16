@@ -307,6 +307,12 @@ también estén en `external/rust/crates` de AOSP.
 
 ---
 
+### 3.5 Android 16 (experimental)
+
+`scripts/android16/build-android16.ps1` prepara y compila Android 16 dentro de WSL2. Sin parámetros solo muestra
+el plan. **Todavía no da una imagen que funcione:** faltan `vendor/wsa`, que no está en este repositorio, y
+adaptar 23 de los 60 parches. Requisitos, pasos y cómo adaptarlos: [android-16.md](android-16.md).
+
 ## 4. macOS
 
 ### 4.1 Crates portables y fuzzing
