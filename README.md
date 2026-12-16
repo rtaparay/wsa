@@ -4,12 +4,6 @@
 
 <div align="center">
 
-[![WSA-Next: Android 15 on Windows 11 (Full Install, Google Play, ARM64 & Uninstall Demo)](https://img.youtube.com/vi/DkJuwOoKdv4/maxresdefault.jpg)](https://www.youtube.com/watch?v=DkJuwOoKdv4)
-
-*▶ Click above to watch the full install, Google Play, ARM64 and uninstall demo on YouTube (3 min 20 s, 1080p)*
-
-<br><br>
-
 ![WSA-Rust](images/wsa.webp)
 
 </div>
