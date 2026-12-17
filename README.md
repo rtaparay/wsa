@@ -482,6 +482,14 @@ CPU) without uninstalling anything: Android shuts down the way WSA's own setting
 of the VM arrives as a Host Compute Service notification, and a VM that has not ended after
 30 seconds is terminated. WSA starts again with the next Android app.
 
+On a PC with more memory WSA's default is "Partially running": when Android has been idle for 10 minutes
+its VM ends, and WSA starts another at once and keeps it ready (about 470 MB in the process `vmmemWSA`),
+so that the next app opens sooner. Windows does not let anyone end that process by hand; **Stop WSA**
+does, until something starts Android again. To never keep one ready, choose "As needed" in WSA
+Settings › Advanced settings › Memory and performance › Subsystem resources. WsaClient also registers a
+Windows background task, `WNSRefreshTimer`, that renews its push channel: it can start Android about once
+an hour with no app open, and the VM then ends after the usual 10 minutes.
+
 WSA's own "As needed" mode ends the VM 10 minutes after the last window closes. **Android › Running in the background › Stop WSA when the
 last Android window closes** (or `auto-stop on`, off by default) makes the background host do it
 at once: it follows the windows WsaClient shows for Android apps through Windows' window events

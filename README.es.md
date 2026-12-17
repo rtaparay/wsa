@@ -164,7 +164,12 @@ Otras opciones útiles:
 - **Copia de seguridad:** **Archivo › Copia de seguridad de los datos de Android…** guarda aplicaciones,
   cuentas y archivos. **Restaurar los datos de Android…** los recupera.
 - **Detener Android:** **Archivo › Detener WSA** libera la memoria. Android vuelve a arrancar con la
-  siguiente aplicación que abras.
+  siguiente aplicación que abras. Cerrar la ventana o detener los servicios en segundo plano no lo apaga.
+- **El proceso `vmmemWSA`:** es la máquina virtual de Android, y Windows no deja finalizarlo a mano. En PC
+  con más memoria, WSA deja siempre una preparada (unos 470 MB) para que las aplicaciones abran antes. Para
+  que no lo haga, elige «Según sea necesario» en la configuración avanzada de WSA, en los recursos del
+  subsistema. La primera aplicación tardará más en abrir. Además, una tarea de WSA, `WNSRefreshTimer`,
+  puede arrancar Android más o menos cada hora sin abrir nada; se apaga solo a los 10 minutos.
 - **Segundo plano:** **Android › Ejecución en segundo plano** permite mantener Android siempre en marcha o
   detenerlo al cerrar la última ventana.
 - **Memoria:** **Android › Rendimiento y gráficos › Memoria para Android**.
