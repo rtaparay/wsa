@@ -488,7 +488,17 @@ so that the next app opens sooner. Windows does not let anyone end that process 
 does, until something starts Android again. To never keep one ready, choose "As needed" in WSA
 Settings › Advanced settings › Memory and performance › Subsystem resources. WsaClient also registers a
 Windows background task, `WNSRefreshTimer`, that renews its push channel: it can start Android about once
-an hour with no app open, and the VM then ends after the usual 10 minutes.
+an hour with no app open, and the VM then ends after the usual 10 minutes. To deny WSA its background
+tasks (Windows' "Never" for background apps), run this once in PowerShell, without administrator rights:
+
+```powershell
+$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe'
+Set-ItemProperty $k Disabled 1 -Type DWord
+Set-ItemProperty $k DisabledByUser 1 -Type DWord
+```
+
+Android still starts when you open one of its apps or start it from WSA-Rust. To allow the tasks again:
+`Remove-ItemProperty $k Disabled, DisabledByUser`, with the same `$k`.
 
 WSA's own "As needed" mode ends the VM 10 minutes after the last window closes. **Android › Running in the background › Stop WSA when the
 last Android window closes** (or `auto-stop on`, off by default) makes the background host do it

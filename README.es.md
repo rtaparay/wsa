@@ -168,13 +168,33 @@ Otras opciones útiles:
 - **El proceso `vmmemWSA`:** es la máquina virtual de Android, y Windows no deja finalizarlo a mano. En PC
   con más memoria, WSA deja siempre una preparada (unos 470 MB) para que las aplicaciones abran antes. Para
   que no lo haga, elige «Según sea necesario» en la configuración avanzada de WSA, en los recursos del
-  subsistema. La primera aplicación tardará más en abrir. Además, una tarea de WSA, `WNSRefreshTimer`,
-  puede arrancar Android más o menos cada hora sin abrir nada; se apaga solo a los 10 minutos.
+  subsistema. La primera aplicación tardará más en abrir.
+- **Android se enciende solo:** una tarea de WSA, `WNSRefreshTimer`, puede arrancarlo más o menos cada hora
+  sin abrir nada, y se apaga a los 10 minutos. [Cómo impedirlo](#impedir-que-android-se-encienda-solo).
 - **Segundo plano:** **Android › Ejecución en segundo plano** permite mantener Android siempre en marcha o
   detenerlo al cerrar la última ventana.
 - **Memoria:** **Android › Rendimiento y gráficos › Memoria para Android**.
 - **adb:** **Android › Herramientas de desarrollador › Modo de desarrollador (adb)**; después,
   `adb connect 127.0.0.1:58526`.
+
+### Impedir que Android se encienda solo
+
+Ejecuta esto **una sola vez** en PowerShell, sin ser administrador. Prohíbe a WSA sus tareas en segundo
+plano, como la opción «Nunca» de Windows, y se mantiene al reiniciar:
+
+```powershell
+$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe'
+Set-ItemProperty $k Disabled 1 -Type DWord
+Set-ItemProperty $k DisabledByUser 1 -Type DWord
+```
+
+Android sigue encendiéndose cuando abres una de sus aplicaciones o lo inicias desde WSA-Rust.
+
+Solo si quieres **volver a permitirlo**, con el mismo `$k`:
+
+```powershell
+Remove-ItemProperty $k Disabled, DisabledByUser
+```
 
 ## Línea de comandos
 
